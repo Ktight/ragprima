@@ -16,7 +16,7 @@ from rag.indexing.chunker import chunk_document
 from rag.indexing.hierarchy import build_hierarchy
 from rag.indexing.parser import parse_document
 from rag.interfaces.base import Embedder, SparseIndex, VectorStore
-from rag.models import Chunk, Document, IndexVersion, IndexVersionStatus
+from rag.models import Chunk, Document, IndexVersion, IndexVersionStatus, Node
 from rag.observability import get_logger
 from rag.storage.metadata_store import MetadataStore
 
@@ -57,7 +57,7 @@ class IndexingPipeline:
     def _collect_files(self, path: Path) -> list[Path]:
         if path.is_file():
             return [path] if path.suffix.lower() in _SUPPORTED else []
-        return [p for p in path.rglob("*") if p.suffix.lower() in _SUPPORTED]
+        return sorted(p for p in path.rglob("*") if p.suffix.lower() in _SUPPORTED)
 
     def _validate(self, chunks: list[Chunk]) -> ValidationReport:
         report = ValidationReport()
@@ -94,11 +94,12 @@ class IndexingPipeline:
 
         all_chunks: list[Chunk] = []
         documents: list[Document] = []
+        all_nodes: list[Node] = []
         for fp in files:
             parsed = parse_document(fp)
             doc_id = f"d-{uuid.uuid4().hex[:8]}"
             nodes = build_hierarchy(doc_id, parsed)
-            self.metadata_store.add_nodes([hn.node for hn in nodes], index_version)
+            all_nodes.extend(hn.node for hn in nodes)
             chunks = chunk_document(
                 doc_id=doc_id,
                 nodes=nodes,
@@ -124,30 +125,47 @@ class IndexingPipeline:
 
         valid_chunks = [c for c in all_chunks if c.text.strip()]
         vectors = self.embedder.embed([c.text for c in valid_chunks])
-        self.vector_store.upsert(valid_chunks, vectors)
-        self.sparse_index.add(valid_chunks)
-
         checksum = hashlib.md5(
             "".join(c.metadata.get("hash", "") for c in valid_chunks).encode()
         ).hexdigest()
         version = IndexVersion(
             index_version=index_version,
+            tenant_id=tenant_id,
             status=IndexVersionStatus.STAGED,
             doc_count=len(documents),
             chunk_count=len(valid_chunks),
             checksum=checksum,
         )
-        self.metadata_store.save_version(version)
-        for doc in documents:
-            self.metadata_store.add_document(doc)
-
-        if activate:
-            self.metadata_store.activate_version(index_version)
-            version.status = IndexVersionStatus.ACTIVE
+        try:
+            self.vector_store.upsert(valid_chunks, vectors)
+            self.sparse_index.add(valid_chunks)
+            self.metadata_store.save_index(version, documents, all_nodes)
+            if activate:
+                self.metadata_store.activate_version(index_version, tenant_id)
+                version.status = IndexVersionStatus.ACTIVE
+        except Exception:
+            self.vector_store.delete_version(index_version)
+            self.sparse_index.delete_version(index_version)
+            self.metadata_store.delete_version(index_version, tenant_id)
+            raise
         log.info("索引 %s 完成 (%d docs, %d chunks)", index_version, len(documents), len(valid_chunks))
         return version
 
-    def rollback(self, index_version: str) -> None:
+    def rollback(self, index_version: str, tenant_id: str | None = None) -> None:
         """一键回滚到指定历史版本 (FR-1.7 / 需求 3.4)。"""
-        self.metadata_store.rollback_to(index_version)
+        self.metadata_store.rollback_to(index_version, tenant_id)
         log.info("已回滚 active 版本 -> %s", index_version)
+
+    def delete_version(self, index_version: str, tenant_id: str | None = None) -> None:
+        """Delete a non-active version from every persistent store."""
+        version = self.metadata_store.get_version(index_version)
+        if version is None:
+            return
+        if tenant_id is not None and version.tenant_id != tenant_id:
+            raise ValueError("版本不属于指定租户")
+        if version.status == IndexVersionStatus.ACTIVE:
+            raise ValueError("不能删除 active 版本，请先激活或回滚到其它版本")
+        self.vector_store.delete_version(index_version)
+        self.sparse_index.delete_version(index_version)
+        self.metadata_store.delete_version(index_version, version.tenant_id)
+        log.info("已删除租户 %s 的索引版本 %s", version.tenant_id, index_version)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +52,9 @@ class ModelSettings(BaseSettings):
     llm: str = "mock"  # mock | openai
     llm_model: str = "gpt-4o-mini"
     llm_base_url: str = "http://localhost:11434/v1"
-    llm_api_key: str = "not-set"
+    model_config = SettingsConfigDict(validate_assignment=True)
+
+    llm_api_key: SecretStr = SecretStr("not-set")
     request_timeout: float = 60.0
     max_retries: int = 2
 
@@ -78,15 +80,20 @@ class StorageSettings(BaseSettings):
     index_dir: Path = PROJECT_ROOT / "data" / "index"
     raw_dir: Path = PROJECT_ROOT / "data" / "raw"
     metadata_db: Path = PROJECT_ROOT / "data" / "index" / "metadata.db"
-    vector_backend: str = "memory"  # memory | chroma
+    vector_backend: str = "sqlite"  # sqlite | memory | chroma
+    sparse_backend: str = "sqlite"  # sqlite | memory
+    vector_db: Path | None = None
+    sparse_db: Path | None = None
     default_tenant: str = "default"
 
 
 class SecuritySettings(BaseSettings):
     """Service-to-service and administrative API authentication."""
 
-    internal_token: str = ""
-    admin_token: str = ""
+    model_config = SettingsConfigDict(validate_assignment=True)
+
+    internal_token: SecretStr = SecretStr("")
+    admin_token: SecretStr = SecretStr("")
     max_request_bytes: int = 1_048_576
 
 

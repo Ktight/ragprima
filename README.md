@@ -63,11 +63,13 @@ uvicorn rag.service.api:app --reload    # 默认 http://127.0.0.1:8000
 调用示例：
 
 ```powershell
-# 导入（注意：memory 后端不跨进程，需与 query 同一进程；见第 8 节）
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ingest -ContentType application/json -Body '{"path":"data/raw/sample.md"}'
+# 导入（path 相对于 data/raw；管理员令牌与租户头均必需）
+$adminHeaders = @{"X-Admin-Token"="local-admin-token-change-me-32-chars"; "X-Tenant-Id"="default"}
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ingest -Headers $adminHeaders -ContentType application/json -Body '{"path":"sample.md"}'
 
-# 问答
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -ContentType application/json -Body '{"question":"安装设备前需要确认什么电压"}'
+# 问答（正常外部调用应走 Java 网关；此处为内部服务调试）
+$internalHeaders = @{"X-Internal-Token"="local-internal-token-change-me-32chars"; "X-Tenant-Id"="default"}
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -Headers $internalHeaders -ContentType application/json -Body '{"question":"安装设备前需要确认什么电压"}'
 ```
 
 运行测试确认环境就绪：
@@ -87,8 +89,8 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -ContentType app
 | **Embedding 模型**（向量化） | `mock` | `bge` | 安装 `sentence-transformers`；首次运行**自动从 HuggingFace 下载**模型 `BAAI/bge-small-zh-v1.5`（约 100MB） | 需联网下载模型权重（可离线预置） |
 | **Reranker 模型**（重排） | `mock` | `bge` | 同上，下载 `BAAI/bge-reranker-base`（约 1.1GB） | 需联网下载模型权重 |
 | **LLM**（答案生成） | `mock` | `openai` | **接一个 OpenAI 兼容的 API**（OpenAI 官方 / Ollama / vLLM / 通义 / DeepSeek 等），提供 `base_url` + `api_key` + `model` | 需可访问该 API 端点 |
-| **向量数据库**（持久化） | `memory`（进程内） | `chroma` | 下载并接入 Chroma（见下方说明） | 需安装 chromadb |
-| **网关鉴权密钥** | 内置示例密钥 | 自定义 | 生产必须替换 `gateway.auth.secret`（HS256 密钥，≥32 字节），并由鉴权中心签发 JWT | 无 |
+| **向量/稀疏索引**（持久化） | `sqlite` | `memory` / `chroma` | SQLite 无需外部服务；Chroma 为预留扩展 | 默认无需联网 |
+| **网关鉴权密钥** | 无（失败关闭） | 环境变量 | 设置 `GATEWAY_AUTH_SECRET`（HS256 密钥，≥32 字符），并由鉴权中心签发 JWT | 无 |
 | **网关分布式限流**（可选） | 内存令牌桶 | Redis | 多网关实例共享配额时需部署 Redis（当前代码为内存实现，生产化替换） | 需部署 Redis |
 
 ### 3.1 需要「接 API」的地方 → 只有 **LLM**
@@ -104,7 +106,8 @@ LLM 是唯一需要外部 API 的组件。它走 **OpenAI 兼容协议**，因�
 ### 3.2 需要「下载中间件/模型」的地方
 
 - **BGE 模型权重**：切 `bge` 时由 `sentence-transformers` 自动从 HuggingFace 拉取；国内网络建议设置镜像 `HF_ENDPOINT=https://hf-mirror.com` 或提前离线放置到本地缓存目录。
-- **Chroma 向量库**：`pip install chromadb`。⚠️ 注意：当前仓库 `chroma` 后端为**预留接口**（`rag/storage/chroma_store.py` 尚未实现），直接切换会报导入错误；如需持久化生产落地需先补齐该实现。
+- **SQLite 持久化索引**：默认启用，无需安装额外组件；向量、BM25 语料与版本元数据均可跨进程恢复。
+- **Chroma 向量库（可选扩展）**：当前 `chroma` 后端仍为预留接口，切换前需实现适配器。
 - **Ollama**（若选本地 LLM）：从 https://ollama.com 下载安装，`ollama pull qwen2.5` 后运行。
 - **Redis**（若网关做分布式限流）：部署 Redis 并将令牌桶替换为 Redis 实现（当前为内存实现）。
 
@@ -139,8 +142,9 @@ RAG_MODELS__LLM_MODEL=qwen2.5
 # 检索阈值（医疗/法律等高危领域建议调高置信度门槛）
 RAG_RETRIEVAL__CONFIDENCE_THRESHOLD=0.5
 
-# 向量后端（chroma 需先补齐实现，见第 3.2/8 节）
-RAG_STORAGE__VECTOR_BACKEND=memory
+# 默认使用无需外部服务的 SQLite 持久化后端
+RAG_STORAGE__VECTOR_BACKEND=sqlite
+RAG_STORAGE__SPARSE_BACKEND=sqlite
 ```
 
 > 国内下载 HuggingFace 模型慢/失败时：`$env:HF_ENDPOINT="https://hf-mirror.com"` 后再启动。
@@ -161,7 +165,7 @@ uvicorn rag.service.api:app --host 0.0.0.0 --port 8000
 # 构建（依赖缓存由项目脚本固定到 D 盘 .cache/m2）
 mvn -s settings.xml -DskipTests package   # 产出 target/rag-gateway-3.0.0.jar
 # 测试
-mvn -s settings.xml test                  # 期望 15 passed
+mvn -s settings.xml test                  # 期望 18 passed
 # 启动（默认监听 8080；需 Python 主/备集群分别运行于 8000/8001）
 java -jar target/rag-gateway-3.0.0.jar
 ```
@@ -173,7 +177,8 @@ java -jar target/rag-gateway-3.0.0.jar
 | 项 | 说明 |
 |---|---|
 | Python 上游 | 主 `http://127.0.0.1:8000`、备 `http://127.0.0.1:8001`（可在 `application.yml` 或环境变量改）。备用集群可选，不配则主故障时走缓存/兜底降级。 |
-| JWT 密钥 | **生产必改** `gateway.auth.secret`（≥32 字节 HS256 密钥），并由鉴权中心签发含 `tenantId`/`plan` 的 token。客户端请求携带 `Authorization: Bearer <token>`。 |
+| JWT 密钥 | 设置 `GATEWAY_AUTH_SECRET`（≥32 字符），并由鉴权中心签发含 `tenantId`/`plan` 的 token。客户端请求携带 `Authorization: Bearer <token>`。 |
+| 服务令牌 | Java `RAG_INTERNAL_TOKEN` 与 Python `RAG_SECURITY__INTERNAL_TOKEN` 必须设为同一个值；管理导入另用 `RAG_SECURITY__ADMIN_TOKEN`。 |
 | 配额 | `free-qps` / `pro-qps` 按套餐调整（内存令牌桶；多实例需换 Redis）。 |
 
 配置文件：`gateway/src/main/resources/application.yml`（端口、上游 URL、超时、限流、熔断、健康探测间隔均在此）。
@@ -198,7 +203,8 @@ java -jar target/rag-gateway-3.0.0.jar
 | `RAG_RETRIEVAL__RERANK_TOP_K` | `5` | 送入 LLM 的片段数 |
 | `RAG_RETRIEVAL__CONFIDENCE_THRESHOLD` | `0.5` | 低于则走安全通道（高危领域可调至 0.95） |
 | `RAG_CACHE__SIMILARITY_THRESHOLD` | `0.95` | 语义缓存命中阈值 |
-| `RAG_STORAGE__VECTOR_BACKEND` | `memory` | `memory` / `chroma`（chroma 待补齐实现） |
+| `RAG_STORAGE__VECTOR_BACKEND` | `sqlite` | `sqlite` / `memory` / `chroma`（chroma 待补齐实现） |
+| `RAG_STORAGE__SPARSE_BACKEND` | `sqlite` | `sqlite` / `memory` |
 | `RAG_STORAGE__DEFAULT_TENANT` | `default` | 默认租户 |
 | `RAG_AGENT__ENABLED` | `false` | 是否让 `/query` 走 Agent 编排 |
 | `RAG_AGENT__MAX_TURNS` | `3` | 环形最大迭代次数 |
@@ -233,8 +239,8 @@ java -jar target/rag-gateway-3.0.0.jar
 
 ## 8. 常见问题与已知限制
 
-- **memory 向量后端不跨进程**：`/ingest` 与 `/query` 必须在同一进程；`--reload` 多 worker 会导致导入后查不到。生产请用持久化后端（chroma 待补齐）或单进程运行。
-- **chroma 后端未实现**：`RAG_STORAGE__VECTOR_BACKEND=chroma` 目前会因缺 `rag/storage/chroma_store.py` 报错，需要先实现该类。元数据/版本已用 SQLite 持久化。
+- **memory 后端仅用于单元测试/临时实验**：手动切换到 `memory` 后不会跨进程；默认 `sqlite` 后端可跨进程恢复。
+- **chroma 后端未实现**：`RAG_STORAGE__VECTOR_BACKEND=chroma` 仍是扩展点；默认 SQLite 后端已完整持久化向量、稀疏索引和租户版本。
 - **首次切 bge 会下载模型**：需联网（或配 `HF_ENDPOINT` 镜像 / 离线预置权重）。
 - **LLM 需要外部 API**：`openai` 模式必须能访问配置的 `base_url`，否则生成失败（网关会优雅降级为安全兜底）。
 - **首次构建需下载依赖**：请使用 `scripts/bootstrap.ps1` 和 `scripts/verify.ps1`，脚本会把 Python、Maven、模型和临时缓存固定在当前 D 盘项目目录。

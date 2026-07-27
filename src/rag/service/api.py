@@ -17,7 +17,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from rag.agent.models import AgentAnswer
 from rag.container import Container
@@ -31,8 +31,8 @@ app = FastAPI(title="Domain RAG", version="0.1.0")
 _container = Container()
 
 
-def _active_version() -> str | None:
-    v = _container.metadata_store.get_active_version()
+def _active_version(tenant_id: str = "default") -> str | None:
+    v = _container.metadata_store.get_active_version(tenant_id)
     return v.index_version if v else None
 
 
@@ -47,11 +47,12 @@ class IngestResponse(BaseModel):
     chunk_count: int
 
 
-def _verify_token(provided: str | None, expected: str, token_name: str) -> None:
-    if len(expected) < 32:
+def _verify_token(provided: str | None, expected: SecretStr, token_name: str) -> None:
+    expected_value = expected.get_secret_value()
+    if len(expected_value) < 32:
         log.error("%s is not configured securely", token_name)
         raise HTTPException(status_code=503, detail="service authentication is not configured")
-    if provided is None or not hmac.compare_digest(provided, expected):
+    if provided is None or not hmac.compare_digest(provided, expected_value):
         raise HTTPException(status_code=401, detail="invalid service credential")
 
 
@@ -149,7 +150,7 @@ def query(
     tenant_id: str = Depends(_trusted_tenant),
 ) -> Answer:
     req = req.model_copy(update={"tenant_id": tenant_id})
-    version = _active_version()
+    version = _active_version(tenant_id)
     if not version:
         raise HTTPException(status_code=409, detail="尚无活跃索引, 请先 /ingest")
     # 配置开关: 开启 Agent 时 /query 走 Agentic 编排, 否则静态 RAG
@@ -169,7 +170,7 @@ def agent_query(
     tenant_id: str = Depends(_trusted_tenant),
 ) -> AgentAnswer:
     req = req.model_copy(update={"tenant_id": tenant_id})
-    version = _active_version()
+    version = _active_version(tenant_id)
     if not version:
         raise HTTPException(status_code=409, detail="尚无活跃索引, 请先 /ingest")
     return _container.agent_pipeline(version).run(req)

@@ -94,6 +94,7 @@ class IndexVersionStatus(str, Enum):
 
 class IndexVersion(BaseModel):
     index_version: str
+    tenant_id: str = "default"
     status: IndexVersionStatus = IndexVersionStatus.STAGED
     doc_count: int = 0
     chunk_count: int = 0

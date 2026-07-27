@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from rag.config import get_settings
+from rag.config import Settings, get_settings
 from rag.interfaces import Embedder, LLMClient, Reranker, SparseIndex, VectorStore
 from rag.models import Answer, Chunk, Document, IndexVersion, Node, ScoredChunk
 from rag.observability import get_logger, new_trace_id, trace_context
@@ -14,6 +14,21 @@ def test_settings_load():
     assert s.chunking.chunk_size == 512
     assert 0 < s.retrieval.confidence_threshold < 1
     assert s.retrieval.rerank_top_k == 5
+
+
+def test_settings_serialization_redacts_credentials():
+    settings = Settings(
+        models={"llm_api_key": "llm-secret-value"},
+        security={
+            "internal_token": "internal-secret-value",
+            "admin_token": "admin-secret-value",
+        },
+    )
+    serialized = settings.model_dump_json()
+    assert "llm-secret-value" not in serialized
+    assert "internal-secret-value" not in serialized
+    assert "admin-secret-value" not in serialized
+    assert "**********" in serialized
 
 
 def test_interfaces_are_abstract():

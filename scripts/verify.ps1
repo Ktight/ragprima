@@ -8,10 +8,12 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $CacheRoot = Join-Path $RepoRoot ".cache"
 $RuntimeRoot = Join-Path $RepoRoot ".runtime"
-$TempRoot = Join-Path $RuntimeRoot "tmp"
+$RunId = "{0}-{1}" -f (Get-Date -Format "yyyyMMddHHmmssfff"), $PID
+$RunRoot = Join-Path $RuntimeRoot "runs\$RunId"
+$TempRoot = Join-Path $RunRoot "tmp"
 $PythonPath = Join-Path $RuntimeRoot "venv\Scripts\python.exe"
 
-@($CacheRoot, $RuntimeRoot, $TempRoot) | ForEach-Object {
+@($CacheRoot, $RuntimeRoot, $RunRoot, $TempRoot) | ForEach-Object {
     New-Item -ItemType Directory -Force -Path $_ | Out-Null
 }
 
@@ -37,8 +39,8 @@ try {
     & $PythonPath -m ruff check src tests
     if ($LASTEXITCODE -ne 0) { throw "ruff failed." }
 
-    $PytestTemp = Join-Path $RuntimeRoot "pytest-temp"
-    $PytestCache = Join-Path $RuntimeRoot "pytest-cache"
+    $PytestTemp = Join-Path $RunRoot "pytest-temp"
+    $PytestCache = Join-Path $RunRoot "pytest-cache"
     & $PythonPath -m pytest -q --basetemp $PytestTemp -o "cache_dir=$PytestCache"
     if ($LASTEXITCODE -ne 0) { throw "pytest failed." }
 

@@ -102,7 +102,7 @@ def test_api_health_and_query(tmp_path):
         "/ingest",
         json={"path": "d.md"},
         headers={
-            "X-Admin-Token": settings.security.admin_token,
+            "X-Admin-Token": settings.security.admin_token.get_secret_value(),
             "X-Tenant-Id": "tenant-a",
         },
     )
@@ -113,7 +113,7 @@ def test_api_health_and_query(tmp_path):
         "/query",
         json={"question": "电压要求", "tenant_id": "attacker-tenant"},
         headers={
-            "X-Internal-Token": settings.security.internal_token,
+            "X-Internal-Token": settings.security.internal_token.get_secret_value(),
             "X-Tenant-Id": "tenant-a",
         },
     )
@@ -136,7 +136,7 @@ def test_api_rejects_untrusted_ingest_paths(tmp_path):
     api_mod._container = Container(settings)
     client = TestClient(api_mod.app)
     headers = {
-        "X-Admin-Token": settings.security.admin_token,
+        "X-Admin-Token": settings.security.admin_token.get_secret_value(),
         "X-Tenant-Id": "tenant-a",
     }
 
@@ -146,7 +146,7 @@ def test_api_rejects_untrusted_ingest_paths(tmp_path):
         "/ingest",
         json={"path": "missing.md"},
         headers={
-            "X-Admin-Token": settings.security.admin_token,
+            "X-Admin-Token": settings.security.admin_token.get_secret_value(),
             "X-Tenant-Id": "../other",
         },
     ).status_code == 400
@@ -163,7 +163,7 @@ def test_api_rejects_untrusted_ingest_paths(tmp_path):
             "/query",
             json={"question": "q" * 100},
             headers={
-                "X-Internal-Token": settings.security.internal_token,
+                "X-Internal-Token": settings.security.internal_token.get_secret_value(),
                 "X-Tenant-Id": "tenant-a",
             },
         ).status_code == 413

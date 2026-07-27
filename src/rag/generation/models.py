@@ -201,7 +201,7 @@ def build_llm(settings) -> LLMClient:
         return OpenAILLMClient(
             model=settings.models.llm_model,
             base_url=settings.models.llm_base_url,
-            api_key=settings.models.llm_api_key,
+            api_key=settings.models.llm_api_key.get_secret_value(),
             timeout=settings.models.request_timeout,
             max_retries=settings.models.max_retries,
         )

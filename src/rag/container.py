@@ -113,3 +113,11 @@ class Container:
             long_term=self.long_term_memory(),
             index_version=index_version,
         )
+
+    def close(self) -> None:
+        """Release persistent store connections deterministically."""
+        for store in (self.vector_store, self.sparse_index):
+            close = getattr(store, "close", None)
+            if close is not None:
+                close()
+        self.metadata_store.close()

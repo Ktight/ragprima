@@ -98,9 +98,9 @@ RAG 门禁分别报告关键词召回、期望来源召回、答案准确率、�
 | **Embedding 模型**（向量化） | `mock` | `bge` | 安装 `sentence-transformers`；首次运行**自动从 HuggingFace 下载**模型 `BAAI/bge-small-zh-v1.5`（约 100MB） | 需联网下载模型权重（可离线预置） |
 | **Reranker 模型**（重排） | `mock` | `bge` | 同上，下载 `BAAI/bge-reranker-base`（约 1.1GB） | 需联网下载模型权重 |
 | **LLM**（答案生成） | `mock` | `openai` | **接一个 OpenAI 兼容的 API**（OpenAI 官方 / Ollama / vLLM / 通义 / DeepSeek 等），提供 `base_url` + `api_key` + `model` | 需可访问该 API 端点 |
-| **向量/稀疏索引**（持久化） | `sqlite` | `memory` / `chroma` | SQLite 无需外部服务；Chroma 为预留扩展 | 默认无需联网 |
+| **向量/稀疏索引**（持久化） | `sqlite` | `postgres` / `memory` / `chroma` | 多节点生产模式必须使用 PostgreSQL + pgvector | 集群需部署 PostgreSQL |
 | **网关鉴权密钥** | 无（失败关闭） | 环境变量 | 设置 `GATEWAY_AUTH_SECRET`（HS256 密钥，≥32 字符），并由鉴权中心签发 JWT | 无 |
-| **网关分布式限流**（可选） | 内存令牌桶 | Redis | 多网关实例共享配额时需部署 Redis（当前代码为内存实现，生产化替换） | 需部署 Redis |
+| **网关分布式限流** | 内存令牌桶 | Redis Lua 原子令牌桶 | `GATEWAY_DISTRIBUTED_ENABLED=true` 后多网关共享配额并失败关闭 | 需部署 Redis |
 
 ### 3.1 需要「接 API」的地方 → 只有 **LLM**
 
@@ -118,11 +118,25 @@ LLM 是唯一需要外部 API 的组件。它走 **OpenAI 兼容协议**，因�
 - **SQLite 持久化索引**：默认启用，无需安装额外组件；向量、BM25 语料与版本元数据均可跨进程恢复。
 - **Chroma 向量库（可选扩展）**：当前 `chroma` 后端仍为预留接口，切换前需实现适配器。
 - **Ollama**（若选本地 LLM）：从 https://ollama.com 下载安装，`ollama pull qwen2.5` 后运行。
-- **Redis**（若网关做分布式限流）：部署 Redis 并将令牌桶替换为 Redis 实现（当前为内存实现）。
+- **Redis**：多节点模式共享 RAG/网关缓存、Agent 记忆、索引互斥锁和网关配额。
 
 ---
 
 ## 4. 生产部署（接真实模型 + 中间件）
+
+多节点工程基线使用 `compose.production.yaml`。复制 `.env.production.example` 为受控的
+`.env.production`，从秘密管理系统注入所有值后执行：
+
+```powershell
+$env:DOCKER_CONFIG="D:\llm\ag_project_demo\.runtime\docker-config"
+docker compose --env-file .env.production -f compose.production.yaml config --quiet
+docker compose --env-file .env.production -f compose.production.yaml build
+docker compose --env-file .env.production -f compose.production.yaml up -d
+```
+
+该拓扑包含 2 个 RAG、2 个 Gateway、Nginx、PostgreSQL/pgvector 和 Redis。首次入库通过
+`127.0.0.1:8001` 的管理接口完成；只有租户 `/ready` 成功后才能切入外部流量。详细步骤和
+扩缩容/恢复要求见 [运行运维手册](docs/运行运维手册.md)。
 
 ### 4.1 安装完整依赖
 
@@ -188,7 +202,7 @@ java -jar target/rag-gateway-3.0.0.jar
 | Python 上游 | 主 `http://127.0.0.1:8000`、备 `http://127.0.0.1:8001`（可在 `application.yml` 或环境变量改）。备用集群可选，不配则主故障时走缓存/兜底降级。 |
 | JWT 密钥 | 设置 `GATEWAY_AUTH_SECRET`（≥32 字符），并由鉴权中心签发含 `tenantId`/`plan` 的 token。客户端请求携带 `Authorization: Bearer <token>`。 |
 | 服务令牌 | Java `RAG_INTERNAL_TOKEN` 与 Python `RAG_SECURITY__INTERNAL_TOKEN` 必须设为同一个值；管理导入另用 `RAG_SECURITY__ADMIN_TOKEN`。 |
-| 配额 | `free-qps` / `pro-qps` 按套餐调整（内存令牌桶；多实例需换 Redis）。 |
+| 配额 | `free-qps` / `pro-qps` 按套餐调整；多实例设置 `GATEWAY_DISTRIBUTED_ENABLED=true`，使用 Redis 原子令牌桶。 |
 
 配置文件：`gateway/src/main/resources/application.yml`（端口、上游 URL、超时、限流、熔断、健康探测间隔均在此）。
 架构与时序详见 [docs/架构设计方案书.md](docs/架构设计方案书.md)。
@@ -212,8 +226,11 @@ java -jar target/rag-gateway-3.0.0.jar
 | `RAG_RETRIEVAL__RERANK_TOP_K` | `5` | 送入 LLM 的片段数 |
 | `RAG_RETRIEVAL__CONFIDENCE_THRESHOLD` | `0.5` | 低于则走安全通道（高危领域可调至 0.95） |
 | `RAG_CACHE__SIMILARITY_THRESHOLD` | `0.95` | 语义缓存命中阈值 |
-| `RAG_STORAGE__VECTOR_BACKEND` | `sqlite` | `sqlite` / `memory` / `chroma`（chroma 待补齐实现） |
-| `RAG_STORAGE__SPARSE_BACKEND` | `sqlite` | `sqlite` / `memory` |
+| `RAG_CLUSTER__MODE` | `single` | `single` / `cluster`；cluster 强制共享后端 |
+| `RAG_STORAGE__METADATA_BACKEND` | `sqlite` | `sqlite` / `postgres` |
+| `RAG_STORAGE__VECTOR_BACKEND` | `sqlite` | `sqlite` / `postgres` / `memory` / `chroma` |
+| `RAG_STORAGE__SPARSE_BACKEND` | `sqlite` | `sqlite` / `postgres` / `memory` |
+| `RAG_CACHE__BACKEND` | `memory` | `memory` / `redis` |
 | `RAG_STORAGE__DEFAULT_TENANT` | `default` | 默认租户 |
 | `RAG_AGENT__ENABLED` | `false` | 是否让 `/query` 走 Agent 编排 |
 | `RAG_AGENT__MAX_TURNS` | `3` | 环形最大迭代次数 |
@@ -272,9 +289,10 @@ java -jar target/rag-gateway-3.0.0.jar
 
 - 需求分析：[docs/需求分析.md](docs/需求分析.md) · [阶段2](docs/需求分析-阶段2.md) · [阶段3](docs/需求分析-阶段3.md)
 - 任务清单：[docs/todolist.md](docs/todolist.md) · [阶段2](docs/todolist-阶段2.md) · [阶段3](docs/todolist-阶段3.md)
+- 多节点整改清单：[docs/todolist-多节点生产化.md](docs/todolist-多节点生产化.md)
 - 架构设计方案书：[docs/架构设计方案书.md](docs/架构设计方案书.md)
 - 运行与运维手册：[docs/运行运维手册.md](docs/运行运维手册.md)
 - 交付整改计划与记录：[docs/交付整改计划.md](docs/交付整改计划.md) · [docs/交付整改日志.md](docs/交付整改日志.md)
 - 最终验收结论：[docs/交付验收报告.md](docs/交付验收报告.md)
 - 开发日志：[docs/开发日志.md](docs/开发日志.md)
-</content>
+- 多节点生产化开发日志：[docs/开发日志-多节点生产化.md](docs/开发日志-多节点生产化.md)

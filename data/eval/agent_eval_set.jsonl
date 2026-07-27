@@ -1,0 +1,8 @@
+{"question": "总结这份设备手册的主要内容", "expected_intent": "summarize", "expect_reasoning": true}
+{"question": "帮我计算 12 + 30", "expected_intent": "tool", "expect_reasoning": true, "expect_tool": true, "expect_contains": "42"}
+{"question": "查订单 A123 的状态", "expected_intent": "tool", "expect_reasoning": true, "expect_tool": true}
+{"question": "你好", "expected_intent": "chitchat", "expect_reasoning": true, "expect_no_fallback": true}
+{"question": "对比 220V 与接地线两个安装要求的区别", "expected_intent": "multi_hop", "expect_reasoning": true, "expect_bounded_turns": true}
+{"question": "火星探测器的燃料配比是多少", "expected_bounded_turns": true, "expect_fallback": true}
+{"question": "安装设备前需要确认什么电压", "expect_contains": "220V"}
+{"question": "为什么接通电源后指示灯要看颜色并说明原因", "expected_intent": "multi_hop", "expect_reasoning": true, "expect_bounded_turns": true}

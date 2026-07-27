@@ -1,0 +1,98 @@
+"""M5+M6 测试: 语义缓存 / Pipeline 编排 / 指标。"""
+
+from __future__ import annotations
+
+import pytest
+
+from rag.cache.semantic_cache import SemanticCache
+from rag.config import get_settings
+from rag.container import Container
+from rag.generation.models import MockEmbedder
+from rag.models import Answer, Provenance, QueryRequest
+from rag.observability.metrics import MetricsRegistry
+
+
+def test_semantic_cache_hit_and_version_invalidation():
+    cache = SemanticCache(MockEmbedder(), threshold=0.9)
+    ans = Answer(text="答案", confidence=0.8, sources=[Provenance(sentence_idx=0, chunk_id="c1", doc_id="d", score=0.8)])
+    cache.put("设备电压要求是多少", ans, "default", "v1")
+    hit = cache.get("设备电压要求是多少", "default", "v1")
+    assert hit is not None and hit.cached is True
+    assert cache.get("设备电压要求是多少", "default", "v2") is None  # 版本不匹配
+    cache.invalidate_version("v1")
+    assert cache.get("设备电压要求是多少", "default", "v1") is None
+
+
+def test_cache_skips_fallback():
+    cache = SemanticCache(MockEmbedder(), threshold=0.9)
+    cache.put("q", Answer(text="x", confidence=0.0, fallback=True), "default", "v1")
+    assert cache.get("q", "default", "v1") is None
+
+
+def test_metrics_snapshot():
+    m = MetricsRegistry()
+    m.incr("cache.hit")
+    m.incr("cache.miss", 3)
+    m.observe("latency", 10.0)
+    m.observe("latency", 20.0)
+    snap = m.snapshot()
+    assert snap["counters"]["cache.hit"] == 1
+    assert snap["cache_hit_rate"] == 0.25
+    assert snap["observations"]["latency"]["count"] == 2
+
+
+def test_pipeline_end_to_end_and_cache(tmp_path):
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    c = Container(settings)
+    if c.cache:
+        c.cache.clear()
+    md = tmp_path / "d.md"
+    md.write_text("# 手册\n\n## 安装\n\n安装设备前必须确认电压为220V。\n", encoding="utf-8")
+    version = c.indexing_pipeline().ingest(md)
+    pipeline = c.query_pipeline(version.index_version)
+
+    a1 = pipeline.run(QueryRequest(question="安装设备前的电压要求"))
+    assert a1.trace_id != "-"
+    a2 = pipeline.run(QueryRequest(question="安装设备前的电压要求"))
+    if not a1.fallback:
+        assert a2.cached is True
+
+
+def test_pipeline_fallback_on_no_context(tmp_path):
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    settings.retrieval.confidence_threshold = 0.999
+    c = Container(settings)
+    if c.cache:
+        c.cache.clear()
+    md = tmp_path / "d.md"
+    md.write_text("# t\n\n## a\n\n设备安装说明。\n", encoding="utf-8")
+    version = c.indexing_pipeline().ingest(md)
+    ans = c.query_pipeline(version.index_version).run(QueryRequest(question="无关的天文学问题"))
+    assert ans.fallback is True
+
+
+def test_api_health_and_query(tmp_path):
+    fastapi = pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    import rag.service.api as api_mod
+
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    api_mod._container = Container(settings)
+
+    client = TestClient(api_mod.app)
+    assert client.get("/health").json()["status"] == "ok"
+
+    md = tmp_path / "d.md"
+    md.write_text("# 手册\n\n## 安装\n\n安装设备前确认电压220V。\n", encoding="utf-8")
+    r = client.post("/ingest", json={"path": str(md)})
+    assert r.status_code == 200
+    assert r.json()["chunk_count"] > 0
+
+    q = client.post("/query", json={"question": "电压要求"})
+    assert q.status_code == 200
+    body = q.json()
+    assert "text" in body and "confidence" in body and body["trace_id"] != "-"

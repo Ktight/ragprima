@@ -1,0 +1,42 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Java / Maven
+gateway/target/
+*.class
+
+# Runtime data and local databases
+data/index/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# D-drive-only local caches created by this project
+.cache/
+.tmp/
+.runtime/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+

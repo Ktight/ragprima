@@ -26,7 +26,7 @@ $env:TRANSFORMERS_CACHE = Join-Path $CacheRoot "huggingface\transformers"
 $env:TORCH_HOME = Join-Path $CacheRoot "torch"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 $env:PYTHONUTF8 = "1"
-$env:MAVEN_OPTS = "-Xmx512m -XX:MaxMetaspaceSize=320m -XX:CompressedClassSpaceSize=96m -XX:ReservedCodeCacheSize=96m -Djava.io.tmpdir=$TempRoot"
+$env:MAVEN_OPTS = "-Xms32m -Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=32m -XX:TieredStopAtLevel=1 -Djava.io.tmpdir=$TempRoot"
 
 if (-not (Test-Path $PythonPath)) {
     throw "Project environment is missing. Run scripts/bootstrap.ps1 first."

@@ -83,6 +83,7 @@ public class UpstreamService {
                 .contentType(MediaType.APPLICATION_JSON)
                 .header("X-Trace-Id", traceId)
                 .header("X-Tenant-Id", tenantId == null ? "" : tenantId)
+                .header("X-Internal-Token", props.getUpstream().getInternalToken())
                 .bodyValue(body)
                 .retrieve()
                 .bodyToMono(new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {})
@@ -134,7 +135,8 @@ public class UpstreamService {
 
     private String cacheKey(Map<String, Object> body) {
         Object q = body == null ? null : body.get("question");
-        return q == null ? null : String.valueOf(q);
+        Object tenant = body == null ? null : body.get("tenant_id");
+        return q == null ? null : String.valueOf(tenant) + "\u0000" + q;
     }
 
     private synchronized void cachePut(Map<String, Object> body, Map<String, Object> resp) {

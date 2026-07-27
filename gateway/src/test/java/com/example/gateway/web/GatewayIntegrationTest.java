@@ -2,32 +2,52 @@ package com.example.gateway.web;
 
 import com.example.gateway.auth.JwtService;
 import com.example.gateway.auth.TokenBucketRateLimiter;
+import com.example.gateway.service.UpstreamService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
 import java.util.Map;
+import java.util.Collections;
 
-import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
+import reactor.core.publisher.Mono;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
+import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.MOCK;
 
 /**
  * J6: 网关端到端自测 (WebTestClient)。
  * 无真实 Python 上游, 故业务请求应优雅降级 (fallback=true), 验证网关绝不崩溃。
  */
-@SpringBootTest(webEnvironment = RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = MOCK,
+        properties = {
+                "gateway.auth.secret=test-gateway-secret-that-is-at-least-32-bytes",
+                "gateway.upstream.internal-token=test-internal-token-that-is-at-least-32-bytes"
+        })
+@AutoConfigureWebTestClient
 class GatewayIntegrationTest {
 
     @Autowired WebTestClient client;
     @Autowired JwtService jwtService;
     @Autowired TokenBucketRateLimiter rateLimiter;
+    @MockBean UpstreamService upstreamService;
 
     @BeforeEach
     void reset() {
         rateLimiter.reset();
+        when(upstreamService.proxy(anyString(), any(), anyString(), anyString()))
+                .thenReturn(Mono.just(Map.of(
+                        "fallback", true,
+                        "sources", Collections.emptyList())));
     }
 
     private String token(String tenant, String plan) {

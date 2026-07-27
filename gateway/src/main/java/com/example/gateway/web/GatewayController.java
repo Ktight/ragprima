@@ -53,8 +53,9 @@ public class GatewayController {
         String traceId = (String) exchange.getAttributes().getOrDefault(TraceIdFilter.TRACE_ATTR, "");
         String tenantId = (String) exchange.getAttributes().get("tenantId");
         Map<String, Object> payload = body == null ? new LinkedHashMap<>() : new LinkedHashMap<>(body);
-        if (tenantId != null && !payload.containsKey("tenant_id")) {
-            payload.put("tenant_id", tenantId);  // 强制租户过滤, 杜绝越权
+        if (tenantId != null) {
+            // JWT claim is authoritative. Never trust a caller-supplied tenant_id.
+            payload.put("tenant_id", tenantId);
         }
         return upstream.proxy(path, payload, traceId, tenantId);
     }

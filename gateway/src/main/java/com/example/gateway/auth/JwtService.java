@@ -20,7 +20,14 @@ public class JwtService {
     private final SecretKey key;
 
     public JwtService(GatewayProperties props) {
-        byte[] bytes = props.getAuth().getSecret().getBytes(StandardCharsets.UTF_8);
+        String configured = props.getAuth().getSecret();
+        if (props.getAuth().isEnabled() && (configured == null || configured.length() < 32)) {
+            throw new IllegalStateException(
+                    "GATEWAY_AUTH_SECRET must contain at least 32 characters when auth is enabled");
+        }
+        String secret = configured == null || configured.isBlank()
+                ? "auth-disabled-placeholder-32-bytes" : configured;
+        byte[] bytes = secret.getBytes(StandardCharsets.UTF_8);
         this.key = Keys.hmacShaKeyFor(bytes);
     }
 
@@ -42,9 +49,13 @@ public class JwtService {
         Claims c = Jwts.parserBuilder().setSigningKey(key).build()
                 .parseClaimsJws(token).getBody();
         String plan = c.get("plan", String.class);
+        String tenantId = c.get("tenantId", String.class);
+        if (tenantId == null || !tenantId.matches("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")) {
+            throw new IllegalArgumentException("JWT tenantId claim is missing or invalid");
+        }
         return new AuthContext(
                 c.getSubject(),
-                c.get("tenantId", String.class),
+                tenantId,
                 plan == null ? "free" : plan);
     }
 

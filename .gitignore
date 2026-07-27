@@ -20,8 +20,8 @@ build/
 
 # Java / Maven
 gateway/target/
-gateway/hs_err_pid*.log
-gateway/replay_pid*.log
+hs_err_pid*.log
+replay_pid*.log
 *.class
 
 # Runtime data and local databases

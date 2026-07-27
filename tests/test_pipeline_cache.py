@@ -81,18 +81,102 @@ def test_api_health_and_query(tmp_path):
 
     settings = get_settings()
     settings.storage.metadata_db = tmp_path / "meta.db"
+    settings.storage.raw_dir = tmp_path / "raw"
+    settings.storage.raw_dir.mkdir()
+    settings.security.internal_token = "test-internal-token-that-is-at-least-32-bytes"
+    settings.security.admin_token = "test-admin-token-that-is-at-least-32-bytes"
     api_mod._container = Container(settings)
 
     client = TestClient(api_mod.app)
     assert client.get("/health").json()["status"] == "ok"
+    assert client.get("/metrics").status_code == 401
+    assert client.post(
+        "/query",
+        json={"question": "电压要求"},
+        headers={"X-Tenant-Id": "tenant-a"},
+    ).status_code == 401
 
-    md = tmp_path / "d.md"
+    md = settings.storage.raw_dir / "d.md"
     md.write_text("# 手册\n\n## 安装\n\n安装设备前确认电压220V。\n", encoding="utf-8")
-    r = client.post("/ingest", json={"path": str(md)})
+    r = client.post(
+        "/ingest",
+        json={"path": "d.md"},
+        headers={
+            "X-Admin-Token": settings.security.admin_token,
+            "X-Tenant-Id": "tenant-a",
+        },
+    )
     assert r.status_code == 200
     assert r.json()["chunk_count"] > 0
 
-    q = client.post("/query", json={"question": "电压要求"})
+    q = client.post(
+        "/query",
+        json={"question": "电压要求", "tenant_id": "attacker-tenant"},
+        headers={
+            "X-Internal-Token": settings.security.internal_token,
+            "X-Tenant-Id": "tenant-a",
+        },
+    )
     assert q.status_code == 200
     body = q.json()
     assert "text" in body and "confidence" in body and body["trace_id"] != "-"
+
+
+def test_api_rejects_untrusted_ingest_paths(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    import rag.service.api as api_mod
+
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    settings.storage.raw_dir = tmp_path / "raw"
+    settings.storage.raw_dir.mkdir()
+    settings.security.admin_token = "test-admin-token-that-is-at-least-32-bytes"
+    api_mod._container = Container(settings)
+    client = TestClient(api_mod.app)
+    headers = {
+        "X-Admin-Token": settings.security.admin_token,
+        "X-Tenant-Id": "tenant-a",
+    }
+
+    assert client.post("/ingest", json={"path": "../secret.txt"}, headers=headers).status_code == 400
+    assert client.post("/ingest", json={"path": str(tmp_path)}, headers=headers).status_code == 400
+    assert client.post(
+        "/ingest",
+        json={"path": "missing.md"},
+        headers={
+            "X-Admin-Token": settings.security.admin_token,
+            "X-Tenant-Id": "../other",
+        },
+    ).status_code == 400
+    assert client.post(
+        "/ingest",
+        json={"path": "missing.md"},
+        headers={"X-Tenant-Id": "tenant-a"},
+    ).status_code == 401
+
+    original_limit = settings.security.max_request_bytes
+    settings.security.max_request_bytes = 32
+    try:
+        assert client.post(
+            "/query",
+            json={"question": "q" * 100},
+            headers={
+                "X-Internal-Token": settings.security.internal_token,
+                "X-Tenant-Id": "tenant-a",
+            },
+        ).status_code == 413
+    finally:
+        settings.security.max_request_bytes = original_limit
+
+
+def test_query_request_limits():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        QueryRequest(question="   ")
+    with pytest.raises(ValidationError):
+        QueryRequest(question="q", tenant_id="../other")
+    with pytest.raises(ValidationError):
+        QueryRequest(question="q", filters={str(i): i for i in range(21)})

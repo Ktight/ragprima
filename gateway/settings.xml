@@ -2,17 +2,17 @@
 <!--
   Maven settings used by scripts/bootstrap.ps1 and scripts/verify.ps1.
   The scripts always override maven.repo.local to the repository's D-drive .cache/m2 directory.
-  No repository is redirected to the user's C-drive home.
+  A stable repository ID prevents machine-global Maven mirrors from changing cache provenance.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
     <mirrors>
         <mirror>
-            <id>maven-central</id>
-            <name>Maven Central</name>
+            <id>aliyunmaven</id>
+            <name>Project-controlled Maven Central</name>
             <url>https://repo.maven.apache.org/maven2</url>
-            <mirrorOf>central</mirrorOf>
+            <mirrorOf>*</mirrorOf>
         </mirror>
     </mirrors>
 </settings>

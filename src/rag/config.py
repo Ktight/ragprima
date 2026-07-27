@@ -82,6 +82,14 @@ class StorageSettings(BaseSettings):
     default_tenant: str = "default"
 
 
+class SecuritySettings(BaseSettings):
+    """Service-to-service and administrative API authentication."""
+
+    internal_token: str = ""
+    admin_token: str = ""
+    max_request_bytes: int = 1_048_576
+
+
 class Settings(BaseSettings):
     """全局配置根。环境变量前缀 RAG_，嵌套用 __ 分隔 (如 RAG_RETRIEVAL__RERANK_TOP_K)。"""
 
@@ -102,6 +110,7 @@ class Settings(BaseSettings):
     models: ModelSettings = Field(default_factory=ModelSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     agent: AgentSettings = Field(default_factory=AgentSettings)
+    security: SecuritySettings = Field(default_factory=SecuritySettings)
 
 
 _settings: Settings | None = None

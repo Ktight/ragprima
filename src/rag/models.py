@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def _now() -> datetime:
@@ -102,7 +102,27 @@ class IndexVersion(BaseModel):
 
 
 class QueryRequest(BaseModel):
-    question: str
-    session_id: str | None = None
-    tenant_id: str = "default"
+    question: str = Field(min_length=1, max_length=4096)
+    session_id: str | None = Field(default=None, max_length=128)
+    tenant_id: str = Field(
+        default="default",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+    )
     filters: dict = Field(default_factory=dict)
+
+    @field_validator("question")
+    @classmethod
+    def question_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("question must not be blank")
+        return value
+
+    @field_validator("filters")
+    @classmethod
+    def filters_must_be_bounded(cls, value: dict) -> dict:
+        if len(value) > 20:
+            raise ValueError("filters may contain at most 20 entries")
+        return value

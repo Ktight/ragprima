@@ -9,6 +9,8 @@ spring:
       httpclient:
         connect-timeout: 1000
         response-timeout: 3s   # 下游超时踢出 (Fail Fast, 终极挑战 4)
+  codec:
+    max-in-memory-size: 1MB
 
 # 网关自定义配置 (可用环境变量覆盖)
 gateway:
@@ -18,9 +20,10 @@ gateway:
     health-path: /health
     query-path: /query
     agent-path: /agent/query
+    internal-token: "${RAG_INTERNAL_TOKEN:}"
   auth:
     enabled: true
-    secret: "rag-gateway-demo-secret-key-change-me-in-prod-please-32b"  # HS256 对称密钥
+    secret: "${GATEWAY_AUTH_SECRET:}"
   quota:
     # 按套餐每秒令牌数 (令牌桶); 生产换 Redis 分布式限流
     free-qps: 2

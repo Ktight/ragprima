@@ -11,8 +11,13 @@
 
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+import hmac
+import re
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from rag.agent.models import AgentAnswer
 from rag.container import Container
@@ -32,8 +37,7 @@ def _active_version() -> str | None:
 
 
 class IngestRequest(BaseModel):
-    path: str
-    tenant_id: str | None = None
+    path: str = Field(min_length=1, max_length=512)
 
 
 class IngestResponse(BaseModel):
@@ -43,20 +47,89 @@ class IngestResponse(BaseModel):
     chunk_count: int
 
 
+def _verify_token(provided: str | None, expected: str, token_name: str) -> None:
+    if len(expected) < 32:
+        log.error("%s is not configured securely", token_name)
+        raise HTTPException(status_code=503, detail="service authentication is not configured")
+    if provided is None or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="invalid service credential")
+
+
+def _require_internal_token(
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    _verify_token(
+        x_internal_token,
+        _container.settings.security.internal_token,
+        "internal token",
+    )
+
+
+def _require_admin_token(
+    x_admin_token: str | None = Header(default=None, alias="X-Admin-Token"),
+) -> None:
+    _verify_token(
+        x_admin_token,
+        _container.settings.security.admin_token,
+        "admin token",
+    )
+
+
+def _trusted_tenant(
+    x_tenant_id: str | None = Header(default=None, alias="X-Tenant-Id"),
+) -> str:
+    if not x_tenant_id:
+        raise HTTPException(status_code=400, detail="missing trusted tenant header")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", x_tenant_id):
+        raise HTTPException(status_code=400, detail="invalid trusted tenant header")
+    return x_tenant_id
+
+
+def _resolve_ingest_path(raw_path: str) -> Path:
+    candidate = Path(raw_path)
+    if candidate.is_absolute():
+        raise HTTPException(status_code=400, detail="ingest path must be relative to raw_dir")
+    root = _container.settings.storage.raw_dir.resolve()
+    resolved = (root / candidate).resolve()
+    if not resolved.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="ingest path escapes raw_dir")
+    if not resolved.exists():
+        raise HTTPException(status_code=400, detail="ingest path does not exist")
+    return resolved
+
+
+@app.middleware("http")
+async def reject_oversized_requests(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    maximum = _container.settings.security.max_request_bytes
+    if content_length:
+        try:
+            if int(content_length) > maximum:
+                return JSONResponse(status_code=413, content={"detail": "request body too large"})
+        except ValueError:
+            return JSONResponse(status_code=400, content={"detail": "invalid content-length"})
+    return await call_next(request)
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "active_index_version": _active_version()}
 
 
 @app.get("/metrics")
-def metrics() -> dict:
+def metrics(_: None = Depends(_require_internal_token)) -> dict:
     return METRICS.snapshot()
 
 
 @app.post("/ingest", response_model=IngestResponse)
-def ingest(req: IngestRequest) -> IngestResponse:
+def ingest(
+    req: IngestRequest,
+    _: None = Depends(_require_admin_token),
+    tenant_id: str = Depends(_trusted_tenant),
+) -> IngestResponse:
     try:
-        version = _container.indexing_pipeline().ingest(req.path, tenant_id=req.tenant_id)
+        path = _resolve_ingest_path(req.path)
+        version = _container.indexing_pipeline().ingest(path, tenant_id=tenant_id)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if _container.cache:
@@ -70,7 +143,12 @@ def ingest(req: IngestRequest) -> IngestResponse:
 
 
 @app.post("/query", response_model=Answer)
-def query(req: QueryRequest) -> Answer:
+def query(
+    req: QueryRequest,
+    _: None = Depends(_require_internal_token),
+    tenant_id: str = Depends(_trusted_tenant),
+) -> Answer:
+    req = req.model_copy(update={"tenant_id": tenant_id})
     version = _active_version()
     if not version:
         raise HTTPException(status_code=409, detail="尚无活跃索引, 请先 /ingest")
@@ -85,7 +163,12 @@ def query(req: QueryRequest) -> Answer:
 
 
 @app.post("/agent/query", response_model=AgentAnswer)
-def agent_query(req: QueryRequest) -> AgentAnswer:
+def agent_query(
+    req: QueryRequest,
+    _: None = Depends(_require_internal_token),
+    tenant_id: str = Depends(_trusted_tenant),
+) -> AgentAnswer:
+    req = req.model_copy(update={"tenant_id": tenant_id})
     version = _active_version()
     if not version:
         raise HTTPException(status_code=409, detail="尚无活跃索引, 请先 /ingest")

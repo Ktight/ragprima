@@ -20,6 +20,7 @@ public class GatewayProperties {
         private String healthPath = "/health";
         private String queryPath = "/query";
         private String agentPath = "/agent/query";
+        private String internalToken = "";
 
         public String getPrimary() { return primary; }
         public void setPrimary(String v) { this.primary = v; }
@@ -31,6 +32,8 @@ public class GatewayProperties {
         public void setQueryPath(String v) { this.queryPath = v; }
         public String getAgentPath() { return agentPath; }
         public void setAgentPath(String v) { this.agentPath = v; }
+        public String getInternalToken() { return internalToken; }
+        public void setInternalToken(String v) { this.internalToken = v; }
     }
 
     public static class Auth {

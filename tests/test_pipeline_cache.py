@@ -88,7 +88,13 @@ def test_api_health_and_query(tmp_path):
     api_mod._container = Container(settings)
 
     client = TestClient(api_mod.app)
-    assert client.get("/health").json()["status"] == "ok"
+    live = client.get("/live", headers={"X-Trace-Id": "gateway-trace-123"})
+    assert live.json()["status"] == "alive"
+    assert live.headers["X-Trace-Id"] == "gateway-trace-123"
+    assert client.get("/health").json()["status"] == "alive"
+    assert client.get(
+        "/ready", headers={"X-Tenant-Id": "tenant-a"}
+    ).status_code == 503
     assert client.get("/metrics").status_code == 401
     assert client.post(
         "/query",
@@ -108,6 +114,9 @@ def test_api_health_and_query(tmp_path):
     )
     assert r.status_code == 200
     assert r.json()["chunk_count"] > 0
+    ready = client.get("/ready", headers={"X-Tenant-Id": "tenant-a"})
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ready"}
 
     q = client.post(
         "/query",
@@ -194,3 +203,15 @@ def test_static_pipeline_blocks_prompt_injection(tmp_path):
     )
     assert answer.fallback is True
     assert answer.sources == []
+
+
+def test_metrics_registry_bounds_observation_memory():
+    from rag.observability.metrics import MetricsRegistry
+
+    metrics = MetricsRegistry(max_observations=3)
+    for value in range(5):
+        metrics.observe("latency", float(value))
+    summary = metrics.snapshot()["observations"]["latency"]
+    assert summary["count"] == 3
+    assert summary["total_count"] == 5
+    assert summary["min"] == 2.0

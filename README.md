@@ -172,9 +172,9 @@ uvicorn rag.service.api:app --host 0.0.0.0 --port 8000
 
 ```powershell
 # 构建（依赖缓存由项目脚本固定到 D 盘 .cache/m2）
-mvn -s settings.xml -DskipTests package   # 产出 target/rag-gateway-3.0.0.jar
+mvn -s settings.xml "-Dmaven.repo.local=..\.cache\m2" -DskipTests package
 # 测试
-mvn -s settings.xml test                  # 期望 18 passed
+mvn -s settings.xml "-Dmaven.repo.local=..\.cache\m2" verify
 # 启动（默认监听 8080；需 Python 主/备集群分别运行于 8000/8001）
 java -jar target/rag-gateway-3.0.0.jar
 ```
@@ -227,7 +227,9 @@ java -jar target/rag-gateway-3.0.0.jar
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/health` | 健康检查 + 当前索引版本 |
+| GET | `/live` | 进程存活检查 |
+| GET | `/health` | 向后兼容的存活检查别名 |
+| GET | `/ready` | 凭据、存储和租户 active 索引就绪检查 |
 | GET | `/metrics` | 指标快照 |
 | POST | `/ingest` | 导入文档建索引 |
 | POST | `/query` | 基础 RAG 问答（`RAG_AGENT__ENABLED=true` 时走 Agent） |
@@ -271,5 +273,8 @@ java -jar target/rag-gateway-3.0.0.jar
 - 需求分析：[docs/需求分析.md](docs/需求分析.md) · [阶段2](docs/需求分析-阶段2.md) · [阶段3](docs/需求分析-阶段3.md)
 - 任务清单：[docs/todolist.md](docs/todolist.md) · [阶段2](docs/todolist-阶段2.md) · [阶段3](docs/todolist-阶段3.md)
 - 架构设计方案书：[docs/架构设计方案书.md](docs/架构设计方案书.md)
+- 运行与运维手册：[docs/运行运维手册.md](docs/运行运维手册.md)
+- 交付整改计划与记录：[docs/交付整改计划.md](docs/交付整改计划.md) · [docs/交付整改日志.md](docs/交付整改日志.md)
+- 最终验收结论：[docs/交付验收报告.md](docs/交付验收报告.md)
 - 开发日志：[docs/开发日志.md](docs/开发日志.md)
 </content>

@@ -6,18 +6,21 @@ spring:
     name: rag-gateway
   cloud:
     gateway:
-      httpclient:
-        connect-timeout: 1000
-        response-timeout: 3s   # 下游超时踢出 (Fail Fast, 终极挑战 4)
-  codec:
-    max-in-memory-size: 1MB
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 1000
+            response-timeout: 3s   # 下游超时踢出 (Fail Fast, 终极挑战 4)
+  http:
+    codecs:
+      max-in-memory-size: 1MB
 
 # 网关自定义配置 (可用环境变量覆盖)
 gateway:
   upstream:
     primary: http://127.0.0.1:8000       # 主 Python 集群
     secondary: http://127.0.0.1:8001     # 备用 Python 集群
-    health-path: /health
+    health-path: /live
     query-path: /query
     agent-path: /agent/query
     internal-token: "${RAG_INTERNAL_TOKEN:}"
@@ -42,10 +45,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,metrics,gateway,gwmetrics
+        include: health,gwmetrics
   endpoint:
     health:
-      show-details: always
+      show-details: never
+      probes:
+        enabled: true
 
 logging:
   level:

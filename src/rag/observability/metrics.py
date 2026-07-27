@@ -7,14 +7,17 @@
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import defaultdict, deque
 
 
 class MetricsRegistry:
-    def __init__(self):
+    def __init__(self, max_observations: int = 10_000):
         self._lock = threading.Lock()
         self._counters: dict[str, int] = defaultdict(int)
-        self._observations: dict[str, list[float]] = defaultdict(list)
+        self._observations: dict[str, deque[float]] = defaultdict(
+            lambda: deque(maxlen=max_observations)
+        )
+        self._observation_totals: dict[str, int] = defaultdict(int)
 
     def incr(self, name: str, value: int = 1) -> None:
         with self._lock:
@@ -23,6 +26,7 @@ class MetricsRegistry:
     def observe(self, name: str, value: float) -> None:
         with self._lock:
             self._observations[name].append(value)
+            self._observation_totals[name] += 1
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -33,6 +37,7 @@ class MetricsRegistry:
                 s = sorted(values)
                 summary["observations"][name] = {
                     "count": len(s),
+                    "total_count": self._observation_totals[name],
                     "avg": sum(s) / len(s),
                     "min": s[0],
                     "max": s[-1],
@@ -48,6 +53,7 @@ class MetricsRegistry:
         with self._lock:
             self._counters.clear()
             self._observations.clear()
+            self._observation_totals.clear()
 
 
 METRICS = MetricsRegistry()

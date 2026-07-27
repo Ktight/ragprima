@@ -46,27 +46,30 @@ def main() -> None:
 
     container = Container(settings)
 
-    if args.command == "ingest":
-        with trace_context():
-            version = container.indexing_pipeline().ingest(
-                args.path, tenant_id=args.tenant, activate=not args.no_activate
-            )
-        print(f"完成: {version.index_version} status={version.status.value} "
-              f"docs={version.doc_count} chunks={version.chunk_count}")
-    elif args.command == "versions":
-        for v in container.metadata_store.list_versions(args.tenant):
-            print(
-                f"{v.index_version}\t{v.tenant_id}\t{v.status.value}"
-                f"\tdocs={v.doc_count}\tchunks={v.chunk_count}"
-            )
-    elif args.command == "rollback":
-        container.indexing_pipeline().rollback(args.index_version, args.tenant)
-        print(f"已回滚到 {args.index_version}")
-    elif args.command == "delete-version":
-        container.indexing_pipeline().delete_version(args.index_version, args.tenant)
-        print(f"已删除 {args.index_version}")
-    else:
-        parser.print_help()
+    try:
+        if args.command == "ingest":
+            with trace_context():
+                version = container.indexing_pipeline().ingest(
+                    args.path, tenant_id=args.tenant, activate=not args.no_activate
+                )
+            print(f"完成: {version.index_version} status={version.status.value} "
+                  f"docs={version.doc_count} chunks={version.chunk_count}")
+        elif args.command == "versions":
+            for v in container.metadata_store.list_versions(args.tenant):
+                print(
+                    f"{v.index_version}\t{v.tenant_id}\t{v.status.value}"
+                    f"\tdocs={v.doc_count}\tchunks={v.chunk_count}"
+                )
+        elif args.command == "rollback":
+            container.indexing_pipeline().rollback(args.index_version, args.tenant)
+            print(f"已回滚到 {args.index_version}")
+        elif args.command == "delete-version":
+            container.indexing_pipeline().delete_version(args.index_version, args.tenant)
+            print(f"已删除 {args.index_version}")
+        else:
+            parser.print_help()
+    finally:
+        container.close()
 
 
 if __name__ == "__main__":

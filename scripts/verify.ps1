@@ -56,8 +56,8 @@ try {
         $MavenRepo = Join-Path $CacheRoot "m2"
         & mvn -f (Join-Path $RepoRoot "gateway\pom.xml") `
             -s (Join-Path $RepoRoot "gateway\settings.xml") `
-            "-Dmaven.repo.local=$MavenRepo" test
-        if ($LASTEXITCODE -ne 0) { throw "Maven tests failed." }
+            "-Dmaven.repo.local=$MavenRepo" verify
+        if ($LASTEXITCODE -ne 0) { throw "Maven verification failed." }
     }
 }
 finally {

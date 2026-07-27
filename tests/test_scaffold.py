@@ -57,3 +57,9 @@ def test_trace_context():
     with trace_context(tid) as active:
         assert active == tid
         log.info("inside trace")
+
+
+def test_nested_trace_context_preserves_incoming_trace():
+    with trace_context("gateway-trace") as outer:
+        with trace_context() as inner:
+            assert outer == inner == "gateway-trace"

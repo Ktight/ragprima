@@ -1,0 +1,54 @@
+name: delivery-gates
+
+on:
+  push:
+    branches: ["main", "codex/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    env:
+      UV_CACHE_DIR: ${{ github.workspace }}/.cache/uv
+      UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/.runtime/venv
+      TEMP: ${{ github.workspace }}/.runtime/tmp
+      TMP: ${{ github.workspace }}/.runtime/tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.24"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --frozen --extra parse --extra serve --extra dev --extra llm
+      - name: Static analysis and tests
+        run: |
+          mkdir -p .runtime/tmp .runtime/pytest-temp .runtime/pytest-cache
+          .runtime/venv/bin/python -m ruff check src tests
+          .runtime/venv/bin/python -m pytest -q --basetemp .runtime/pytest-temp -o cache_dir=.runtime/pytest-cache
+      - name: RAG and Agent release gates
+        run: |
+          .runtime/venv/bin/python -m rag.eval
+          .runtime/venv/bin/python -m rag.agent.eval
+
+  gateway:
+    runs-on: ubuntu-latest
+    env:
+      MAVEN_OPTS: >-
+        -Xms32m -Xmx256m -XX:+UseSerialGC
+        -Djava.io.tmpdir=${{ github.workspace }}/.runtime/maven-tmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Gateway tests
+        run: |
+          mkdir -p .runtime/maven-tmp .cache/m2
+          mvn -f gateway/pom.xml -s gateway/settings.xml \
+            -Dmaven.repo.local=${{ github.workspace }}/.cache/m2 verify

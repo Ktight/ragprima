@@ -1,0 +1,37 @@
+services:
+  rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      RAG_SECURITY__INTERNAL_TOKEN: "${RAG_SECURITY__INTERNAL_TOKEN:?set RAG_SECURITY__INTERNAL_TOKEN}"
+      RAG_SECURITY__ADMIN_TOKEN: "${RAG_SECURITY__ADMIN_TOKEN:?set RAG_SECURITY__ADMIN_TOKEN}"
+      RAG_STORAGE__VECTOR_BACKEND: sqlite
+      RAG_STORAGE__SPARSE_BACKEND: sqlite
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    environment:
+      GATEWAY_AUTH_SECRET: "${GATEWAY_AUTH_SECRET:?set GATEWAY_AUTH_SECRET}"
+      RAG_INTERNAL_TOKEN: "${RAG_SECURITY__INTERNAL_TOKEN:?set RAG_SECURITY__INTERNAL_TOKEN}"
+      GATEWAY_UPSTREAM_PRIMARY: "http://rag:8000"
+      GATEWAY_UPSTREAM_SECONDARY: "http://rag:8000"
+    depends_on:
+      rag:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

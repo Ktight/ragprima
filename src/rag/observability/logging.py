@@ -62,7 +62,8 @@ def get_trace_id() -> str:
 @contextmanager
 def trace_context(trace_id: str | None = None) -> Iterator[str]:
     """进入一个带 trace_id 的上下文, 退出时恢复。"""
-    tid = trace_id or new_trace_id()
+    current = _trace_id.get()
+    tid = trace_id or (current if current != "-" else new_trace_id())
     token = _trace_id.set(tid)
     try:
         yield tid

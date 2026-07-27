@@ -1,18 +1,10 @@
-"""FastAPI 服务 (M6.1-M6.2 / FR-5)。
-
-- POST /query: 问答, 返回 answer/sources/confidence/trace_id。
-- GET  /health: 健康检查。
-- GET  /metrics: 指标快照 (M7.3 简版)。
-- POST /ingest: 导入文档 (demo 便捷; 生产由离线任务完成)。
-
-启动: uvicorn rag.service.api:app --reload
-注意: memory 后端下 ingest 与 query 需同一进程 (本服务进程内共享 Container)。
-"""
+"""FastAPI 服务：鉴权后的导入/问答、健康探针、指标和 Trace ID 透传。"""
 
 from __future__ import annotations
 
 import hmac
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -22,13 +14,21 @@ from pydantic import BaseModel, Field, SecretStr
 from rag.agent.models import AgentAnswer
 from rag.container import Container
 from rag.models import Answer, QueryRequest
-from rag.observability import get_logger
+from rag.observability import get_logger, trace_context
 from rag.observability.metrics import METRICS
 
 log = get_logger(__name__)
-app = FastAPI(title="Domain RAG", version="0.1.0")
 
 _container = Container()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    _container.close()
+
+
+app = FastAPI(title="Domain RAG", version="0.1.0", lifespan=lifespan)
 
 
 def _active_version(tenant_id: str = "default") -> str | None:
@@ -86,6 +86,12 @@ def _trusted_tenant(
     return x_tenant_id
 
 
+def _valid_trace_id(value: str | None) -> str | None:
+    if value and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value):
+        return value
+    return None
+
+
 def _resolve_ingest_path(raw_path: str) -> Path:
     candidate = Path(raw_path)
     if candidate.is_absolute():
@@ -97,6 +103,14 @@ def _resolve_ingest_path(raw_path: str) -> Path:
     if not resolved.exists():
         raise HTTPException(status_code=400, detail="ingest path does not exist")
     return resolved
+
+
+@app.middleware("http")
+async def propagate_trace_id(request: Request, call_next):
+    with trace_context(_valid_trace_id(request.headers.get("X-Trace-Id"))) as trace_id:
+        response = await call_next(request)
+        response.headers["X-Trace-Id"] = trace_id
+        return response
 
 
 @app.middleware("http")
@@ -112,9 +126,37 @@ async def reject_oversized_requests(request: Request, call_next):
     return await call_next(request)
 
 
+@app.get("/live")
+def liveness() -> dict:
+    return {"status": "alive"}
+
+
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "active_index_version": _active_version()}
+    """Backward-compatible liveness alias used by older deployments."""
+    return liveness()
+
+
+@app.get("/ready")
+def readiness(
+    x_tenant_id: str = Header(default="default", alias="X-Tenant-Id"),
+) -> dict:
+    tenant_id = _trusted_tenant(x_tenant_id)
+    security = _container.settings.security
+    credentials_ready = (
+        len(security.internal_token.get_secret_value()) >= 32
+        and len(security.admin_token.get_secret_value()) >= 32
+    )
+    try:
+        version = _active_version(tenant_id)
+    except Exception as exc:
+        log.error("readiness storage check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="storage is not ready") from exc
+    if not credentials_ready:
+        raise HTTPException(status_code=503, detail="service credentials are not configured")
+    if not version:
+        raise HTTPException(status_code=503, detail="tenant has no active index")
+    return {"status": "ready"}
 
 
 @app.get("/metrics")

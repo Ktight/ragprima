@@ -59,7 +59,7 @@
 - [x] 记录所有修改前后、失败尝试、原因和成功/失败结论。
 - [x] 补齐 PostgreSQL/Redis 备份恢复要求、恢复顺序及发布回滚检查表。
 - [x] 本模块门禁全部满足后按共享 RAG、分布式网关、生产部署拆分本地提交。
-- [ ] 只推送 `ragprima` 的 `codex/delivery-remediation`，推送后核对远端提交和 `main` 未变化。
+- [x] 只推送 `ragprima` 的 `codex/delivery-remediation`，推送后核对远端提交和 `main` 未变化。
 
 ## 上线前环境验收（不能由本机 mock 替代）
 

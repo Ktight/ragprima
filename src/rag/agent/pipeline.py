@@ -10,7 +10,7 @@ import time
 
 from rag.agent.arbiter import Arbiter, Decision
 from rag.agent.loop import AgentLoop
-from rag.agent.memory import InMemoryShortTerm, LongTermMemory
+from rag.agent.memory import ShortTermMemory
 from rag.agent.models import AgentAnswer, AgentState, Intent
 from rag.agent.router import Router
 from rag.agent.tools import ToolRegistry
@@ -35,8 +35,8 @@ class AgentPipeline:
         generator: Generator,
         arbiter: Arbiter,
         tools: ToolRegistry,
-        short_term: InMemoryShortTerm,
-        long_term: LongTermMemory,
+        short_term: ShortTermMemory,
+        long_term,
         index_version: str,
     ):
         self.settings = settings
@@ -71,6 +71,8 @@ class AgentPipeline:
 
     def _run_inner(self, request: QueryRequest, trace_id: str) -> AgentAnswer:
         sid = request.session_id or ""
+        if sid and request.tenant_id != "default":
+            sid = f"{request.tenant_id}:{sid}"
 
         safety_reason = prompt_injection_reason(request.question)
         if safety_reason:

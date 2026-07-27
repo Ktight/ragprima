@@ -9,7 +9,7 @@ from __future__ import annotations
 from rag.agent.arbiter import Arbiter
 from rag.agent.evaluator import Evaluator
 from rag.agent.loop import AgentLoop
-from rag.agent.memory import InMemoryShortTerm, LongTermMemory
+from rag.agent.memory import InMemoryShortTerm, LongTermMemory, ShortTermMemory
 from rag.agent.pipeline import AgentPipeline
 from rag.agent.router import Router
 from rag.agent.tools import ToolRegistry
@@ -21,7 +21,7 @@ from rag.indexing.pipeline import IndexingPipeline
 from rag.interfaces.base import Embedder, LLMClient, Reranker, SparseIndex, VectorStore
 from rag.retrieval.retriever import Retriever
 from rag.service.pipeline import QueryPipeline
-from rag.storage.metadata_store import MetadataStore
+from rag.storage.metadata_store import build_metadata_store
 from rag.storage.sparse_index import build_sparse_index
 from rag.storage.vector_store import build_vector_store
 
@@ -34,15 +34,41 @@ class Container:
         self.llm: LLMClient = build_llm(self.settings)
         self.vector_store: VectorStore = build_vector_store(self.settings)
         self.sparse_index: SparseIndex = build_sparse_index(self.settings)
-        self.metadata_store = MetadataStore(self.settings.storage.metadata_db)
-        self.cache = (
-            SemanticCache(self.embedder, self.settings.cache.similarity_threshold)
-            if self.settings.cache.enabled
-            else None
-        )
+        if self.settings.cluster.mode == "cluster":
+            actual_dimension = self.embedder.dim
+            if self.settings.models.embedding_dimension != actual_dimension:
+                raise ValueError(
+                    "models.embedding_dimension does not match the active embedder dimension"
+                )
+        self.metadata_store = build_metadata_store(self.settings)
+        self._coordinator = None
+        if self.settings.cache.enabled and self.settings.cache.backend == "memory":
+            self.cache = SemanticCache(
+                self.embedder, self.settings.cache.similarity_threshold
+            )
+        elif self.settings.cache.enabled and self.settings.cache.backend == "redis":
+            from rag.cluster.redis_state import RedisAnswerCache
+
+            self.cache = RedisAnswerCache(
+                self.settings.cache.redis_url.get_secret_value(),
+                self.settings.cache.ttl_seconds,
+                self.settings.cache.key_prefix,
+            )
+        elif not self.settings.cache.enabled:
+            self.cache = None
+        else:
+            raise ValueError(f"unknown cache backend: {self.settings.cache.backend}")
+        if self.settings.cluster.mode == "cluster":
+            from rag.cluster.redis_state import RedisCoordinator
+
+            self._coordinator = RedisCoordinator(
+                self.settings.cache.redis_url.get_secret_value(),
+                self.settings.cluster.ingest_lock_ttl_seconds,
+                self.settings.cache.key_prefix,
+            )
         # Agent 层单例 (阶段二)
-        self._short_term: InMemoryShortTerm | None = None
-        self._long_term: LongTermMemory | None = None
+        self._short_term: ShortTermMemory | None = None
+        self._long_term = None
 
     def indexing_pipeline(self) -> IndexingPipeline:
         return IndexingPipeline(
@@ -51,6 +77,7 @@ class Container:
             vector_store=self.vector_store,
             sparse_index=self.sparse_index,
             metadata_store=self.metadata_store,
+            coordinator=self._coordinator,
         )
 
     def retriever(self, index_version: str | None = None) -> Retriever:
@@ -77,15 +104,39 @@ class Container:
 
     # ---- Agent 层 (阶段二)
 
-    def short_term_memory(self) -> InMemoryShortTerm:
+    def short_term_memory(self) -> ShortTermMemory:
         if self._short_term is None:
-            self._short_term = InMemoryShortTerm(self.settings.agent.short_term_window)
+            if self.settings.agent.memory_backend == "memory":
+                self._short_term = InMemoryShortTerm(
+                    self.settings.agent.short_term_window
+                )
+            elif self.settings.agent.memory_backend == "redis":
+                from rag.cluster.redis_state import RedisShortTermMemory
+
+                self._short_term = RedisShortTermMemory(
+                    self.settings.cache.redis_url.get_secret_value(),
+                    self.settings.agent.short_term_window,
+                    self.settings.agent.memory_ttl_seconds,
+                    self.settings.cache.key_prefix,
+                )
+            else:
+                raise ValueError(
+                    f"unknown memory backend: {self.settings.agent.memory_backend}"
+                )
         return self._short_term
 
-    def long_term_memory(self) -> LongTermMemory:
+    def long_term_memory(self):
         if self._long_term is None:
-            db = self.settings.storage.metadata_db.parent / "memory.db"
-            self._long_term = LongTermMemory(db)
+            if self.settings.agent.memory_backend == "memory":
+                db = self.settings.storage.metadata_db.parent / "memory.db"
+                self._long_term = LongTermMemory(db)
+            else:
+                from rag.cluster.redis_state import RedisLongTermMemory
+
+                self._long_term = RedisLongTermMemory(
+                    self.settings.cache.redis_url.get_secret_value(),
+                    self.settings.cache.key_prefix,
+                )
         return self._long_term
 
     def router(self) -> Router:
@@ -114,11 +165,35 @@ class Container:
             index_version=index_version,
         )
 
+    def dependencies_ready(self) -> bool:
+        for dependency in (
+            self.metadata_store,
+            self.vector_store,
+            self.sparse_index,
+            self.cache,
+        ):
+            ping = getattr(dependency, "ping", None)
+            if ping is not None and not ping():
+                return False
+        return True
+
     def close(self) -> None:
         """Release persistent store connections deterministically."""
         if self._long_term is not None:
             self._long_term.close()
             self._long_term = None
+        if self._short_term is not None:
+            close = getattr(self._short_term, "close", None)
+            if close is not None:
+                close()
+            self._short_term = None
+        if self.cache is not None:
+            close = getattr(self.cache, "close", None)
+            if close is not None:
+                close()
+        if self._coordinator is not None:
+            self._coordinator.close()
+            self._coordinator = None
         for store in (self.vector_store, self.sparse_index):
             close = getattr(store, "close", None)
             if close is not None:

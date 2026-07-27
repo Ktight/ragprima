@@ -34,7 +34,7 @@ Write-Host "Cache root: $CacheRoot"
 Write-Host "Runtime root: $RuntimeRoot"
 
 & $Uv.Source sync --project $RepoRoot --python $PythonVersion --python-preference only-managed `
-    --extra parse --extra serve --extra dev --extra llm
+    --extra parse --extra serve --extra dev --extra llm --extra cluster
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to create the locked Python environment."
 }

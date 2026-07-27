@@ -148,6 +148,8 @@ def readiness(
         and len(security.admin_token.get_secret_value()) >= 32
     )
     try:
+        if not _container.dependencies_ready():
+            raise RuntimeError("shared dependency ping failed")
         version = _active_version(tenant_id)
     except Exception as exc:
         log.error("readiness storage check failed: %s", exc)

@@ -47,12 +47,14 @@ class IndexingPipeline:
         vector_store: VectorStore,
         sparse_index: SparseIndex,
         metadata_store: MetadataStore,
+        coordinator=None,
     ):
         self.settings = settings
         self.embedder = embedder
         self.vector_store = vector_store
         self.sparse_index = sparse_index
         self.metadata_store = metadata_store
+        self.coordinator = coordinator
 
     def _collect_files(self, path: Path) -> list[Path]:
         if path.is_file():
@@ -87,6 +89,17 @@ class IndexingPipeline:
         activate: bool = True,
     ) -> IndexVersion:
         tenant_id = tenant_id or self.settings.storage.default_tenant
+        if self.coordinator is None:
+            return self._ingest(path, tenant_id, activate)
+        with self.coordinator.ingest_lock(tenant_id):
+            return self._ingest(path, tenant_id, activate)
+
+    def _ingest(
+        self,
+        path: str | Path,
+        tenant_id: str,
+        activate: bool,
+    ) -> IndexVersion:
         index_version = f"v-{uuid.uuid4().hex[:8]}"
         files = self._collect_files(Path(path))
         if not files:
@@ -153,7 +166,13 @@ class IndexingPipeline:
 
     def rollback(self, index_version: str, tenant_id: str | None = None) -> None:
         """一键回滚到指定历史版本 (FR-1.7 / 需求 3.4)。"""
-        self.metadata_store.rollback_to(index_version, tenant_id)
+        version = self.metadata_store.get_version(index_version)
+        lock_tenant = tenant_id or (version.tenant_id if version else "")
+        if self.coordinator is None:
+            self.metadata_store.rollback_to(index_version, tenant_id)
+        else:
+            with self.coordinator.ingest_lock(lock_tenant):
+                self.metadata_store.rollback_to(index_version, tenant_id)
         log.info("已回滚 active 版本 -> %s", index_version)
 
     def delete_version(self, index_version: str, tenant_id: str | None = None) -> None:
@@ -165,7 +184,14 @@ class IndexingPipeline:
             raise ValueError("版本不属于指定租户")
         if version.status == IndexVersionStatus.ACTIVE:
             raise ValueError("不能删除 active 版本，请先激活或回滚到其它版本")
+        if self.coordinator is None:
+            self._delete_version(index_version, version.tenant_id)
+        else:
+            with self.coordinator.ingest_lock(version.tenant_id):
+                self._delete_version(index_version, version.tenant_id)
+        log.info("已删除租户 %s 的索引版本 %s", version.tenant_id, index_version)
+
+    def _delete_version(self, index_version: str, tenant_id: str) -> None:
         self.vector_store.delete_version(index_version)
         self.sparse_index.delete_version(index_version)
-        self.metadata_store.delete_version(index_version, version.tenant_id)
-        log.info("已删除租户 %s 的索引版本 %s", version.tenant_id, index_version)
+        self.metadata_store.delete_version(index_version, tenant_id)

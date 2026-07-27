@@ -290,3 +290,18 @@ class MetadataStore:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+
+def build_metadata_store(settings):
+    backend = settings.storage.metadata_backend
+    if backend == "sqlite":
+        return MetadataStore(settings.storage.metadata_db)
+    if backend == "postgres":
+        from rag.storage.postgres_store import PostgresMetadataStore
+
+        return PostgresMetadataStore(
+            settings.storage.postgres_dsn.get_secret_value(),
+            settings.storage.postgres_pool_min_size,
+            settings.storage.postgres_pool_max_size,
+        )
+    raise ValueError(f"未知 metadata_backend: {backend}")

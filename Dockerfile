@@ -3,7 +3,7 @@ FROM ghcr.io/astral-sh/uv:0.11.24-python3.11-bookworm-slim AS builder
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
-RUN uv sync --frozen --no-dev --extra parse --extra serve --extra llm
+RUN uv sync --frozen --no-dev --extra parse --extra serve --extra llm --extra cluster
 
 FROM python:3.11-slim-bookworm AS runtime
 

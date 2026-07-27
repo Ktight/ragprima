@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -39,17 +40,22 @@ class CacheSettings(BaseSettings):
     """语义缓存配置 (M5)。"""
 
     enabled: bool = True
+    backend: Literal["memory", "redis"] = "memory"
     similarity_threshold: float = 0.95  # 仅命中高度相似问题
+    redis_url: SecretStr = SecretStr("")
+    ttl_seconds: int = Field(default=3600, gt=0)
+    key_prefix: str = "rag"
 
 
 class ModelSettings(BaseSettings):
     """模型配置 (抽象实现的连接参数)。"""
 
-    embedder: str = "mock"  # mock | bge | openai
+    embedder: Literal["mock", "bge"] = "mock"
     embedder_model: str = "BAAI/bge-small-zh-v1.5"
-    reranker: str = "mock"  # mock | bge
+    embedding_dimension: int = Field(default=256, gt=0)
+    reranker: Literal["mock", "bge"] = "mock"
     reranker_model: str = "BAAI/bge-reranker-base"
-    llm: str = "mock"  # mock | openai
+    llm: Literal["mock", "openai"] = "mock"
     llm_model: str = "gpt-4o-mini"
     llm_base_url: str = "http://localhost:11434/v1"
     model_config = SettingsConfigDict(validate_assignment=True)
@@ -72,6 +78,8 @@ class AgentSettings(BaseSettings):
     stall_similarity: float = 0.95  # 原地踏步熔断阈值
     short_term_window: int = 6  # 短期记忆保留最近 N 条
     llm_confidence_default: float = 0.6  # mock 下 LLM 自信度默认值
+    memory_backend: Literal["memory", "redis"] = "memory"
+    memory_ttl_seconds: int = Field(default=86400, gt=0)
 
 
 class StorageSettings(BaseSettings):
@@ -80,11 +88,24 @@ class StorageSettings(BaseSettings):
     index_dir: Path = PROJECT_ROOT / "data" / "index"
     raw_dir: Path = PROJECT_ROOT / "data" / "raw"
     metadata_db: Path = PROJECT_ROOT / "data" / "index" / "metadata.db"
-    vector_backend: str = "sqlite"  # sqlite | memory | chroma
-    sparse_backend: str = "sqlite"  # sqlite | memory
+    metadata_backend: Literal["sqlite", "postgres"] = "sqlite"
+    vector_backend: Literal["sqlite", "memory", "chroma", "postgres"] = "sqlite"
+    sparse_backend: Literal["sqlite", "memory", "postgres"] = "sqlite"
     vector_db: Path | None = None
     sparse_db: Path | None = None
+    postgres_dsn: SecretStr = SecretStr("")
+    postgres_pool_min_size: int = Field(default=1, ge=1)
+    postgres_pool_max_size: int = Field(default=10, ge=1)
     default_tenant: str = "default"
+
+
+class ClusterSettings(BaseSettings):
+    """Multi-node coordination and startup safety."""
+
+    mode: Literal["single", "cluster"] = "single"
+    instance_id: str = ""
+    ingest_lock_ttl_seconds: int = Field(default=900, ge=3)
+    shutdown_grace_seconds: int = Field(default=30, ge=1)
 
 
 class SecuritySettings(BaseSettings):
@@ -132,6 +153,33 @@ class Settings(BaseSettings):
     agent: AgentSettings = Field(default_factory=AgentSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     evaluation: EvaluationSettings = Field(default_factory=EvaluationSettings)
+    cluster: ClusterSettings = Field(default_factory=ClusterSettings)
+
+    @model_validator(mode="after")
+    def validate_cluster_profile(self) -> "Settings":
+        if self.storage.postgres_pool_max_size < self.storage.postgres_pool_min_size:
+            raise ValueError("postgres_pool_max_size must be >= postgres_pool_min_size")
+        if self.cluster.mode == "cluster":
+            if self.storage.metadata_backend != "postgres":
+                raise ValueError("cluster mode requires storage.metadata_backend=postgres")
+            if self.storage.vector_backend != "postgres":
+                raise ValueError("cluster mode requires storage.vector_backend=postgres")
+            if self.storage.sparse_backend != "postgres":
+                raise ValueError("cluster mode requires storage.sparse_backend=postgres")
+            if not self.storage.postgres_dsn.get_secret_value():
+                raise ValueError("cluster mode requires storage.postgres_dsn")
+            if (
+                not self.cache.enabled
+                or self.cache.backend != "redis"
+                or not self.cache.redis_url.get_secret_value()
+            ):
+                raise ValueError(
+                    "cluster mode requires cache.enabled, cache.backend=redis "
+                    "and cache.redis_url"
+                )
+            if self.agent.memory_backend != "redis":
+                raise ValueError("cluster mode requires agent.memory_backend=redis")
+        return self
 
 
 _settings: Settings | None = None

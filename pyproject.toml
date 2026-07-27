@@ -30,6 +30,11 @@ serve = [
     "fastapi>=0.109",
     "uvicorn>=0.27",
 ]
+cluster = [
+    "psycopg[binary,pool]>=3.2",
+    "pgvector>=0.3",
+    "redis>=5.2",
+]
 llm = [
     "openai>=1.30",
 ]

@@ -189,4 +189,13 @@ def build_vector_store(settings) -> VectorStore:
         from rag.storage.chroma_store import ChromaVectorStore
 
         return ChromaVectorStore(settings.storage.index_dir)
+    if backend == "postgres":
+        from rag.storage.postgres_store import PostgresVectorStore
+
+        return PostgresVectorStore(
+            settings.storage.postgres_dsn.get_secret_value(),
+            settings.models.embedding_dimension,
+            settings.storage.postgres_pool_min_size,
+            settings.storage.postgres_pool_max_size,
+        )
     raise ValueError(f"未知 vector_backend: {backend}")

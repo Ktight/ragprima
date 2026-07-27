@@ -178,7 +178,7 @@ class OpenAILLMClient(LLMClient):
 def build_embedder(settings) -> Embedder:
     kind = settings.models.embedder
     if kind == "mock":
-        return MockEmbedder()
+        return MockEmbedder(settings.models.embedding_dimension)
     if kind == "bge":
         return BGEEmbedder(settings.models.embedder_model)
     raise ValueError(f"未知 embedder: {kind}")

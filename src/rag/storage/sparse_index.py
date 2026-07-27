@@ -219,4 +219,12 @@ def build_sparse_index(settings) -> SparseIndex:
         return SQLiteSparseIndex(db_path)
     if backend == "memory":
         return BM25SparseIndex()
+    if backend == "postgres":
+        from rag.storage.postgres_store import PostgresSparseIndex
+
+        return PostgresSparseIndex(
+            settings.storage.postgres_dsn.get_secret_value(),
+            settings.storage.postgres_pool_min_size,
+            settings.storage.postgres_pool_max_size,
+        )
     raise ValueError(f"未知 sparse_backend: {backend}")

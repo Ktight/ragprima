@@ -1,7 +1,7 @@
 package com.example.gateway.web;
 
 import com.example.gateway.auth.JwtService;
-import com.example.gateway.auth.TokenBucketRateLimiter;
+import com.example.gateway.auth.TenantRateLimiter;
 import com.example.gateway.service.UpstreamService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +38,7 @@ class GatewayIntegrationTest {
 
     @Autowired WebTestClient client;
     @Autowired JwtService jwtService;
-    @Autowired TokenBucketRateLimiter rateLimiter;
+    @Autowired TenantRateLimiter rateLimiter;
     @MockitoBean UpstreamService upstreamService;
 
     @BeforeEach

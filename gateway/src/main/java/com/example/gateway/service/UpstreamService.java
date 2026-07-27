@@ -1,5 +1,6 @@
 package com.example.gateway.service;
 
+import com.example.gateway.cache.AnswerCache;
 import com.example.gateway.config.GatewayProperties;
 import com.example.gateway.observability.GatewayMetrics;
 import com.example.gateway.resilience.Bulkhead;
@@ -35,15 +36,16 @@ public class UpstreamService {
     private final CircuitBreaker circuitBreaker;
     private final Bulkhead bulkhead;
 
-    // 简易语义缓存 (降级链倒数第二级): question -> 最近成功响应
-    private final Map<String, Map<String, Object>> answerCache = new LinkedHashMap<>();
+    private final AnswerCache answerCache;
 
     public UpstreamService(GatewayProperties props, WebClient upstreamWebClient,
-                           UpstreamHealth health, GatewayMetrics metrics) {
+                           UpstreamHealth health, GatewayMetrics metrics,
+                           AnswerCache answerCache) {
         this.props = props;
         this.webClient = upstreamWebClient;
         this.health = health;
         this.metrics = metrics;
+        this.answerCache = answerCache;
         GatewayProperties.Resilience r = props.getResilience();
         this.circuitBreaker = new CircuitBreaker(
                 r.getFailureRateThreshold(), r.getSlowCallRateThreshold(),
@@ -67,14 +69,14 @@ public class UpstreamService {
             bulkhead.release();
             metrics.incr("gw.circuit.open.reject");
             log.warn("[{}] 熔断器 OPEN, 走降级链", traceId);
-            return Mono.just(fallbackChain(downstreamPath, body, traceId));
+            return fallbackChain(body, traceId);
         }
 
         String base = health.selectUpstream();
         if (base == null) {
             bulkhead.release();
             metrics.incr("gw.no_upstream");
-            return Mono.just(fallbackChain(downstreamPath, body, traceId));
+            return fallbackChain(body, traceId);
         }
 
         long start = System.currentTimeMillis();
@@ -88,36 +90,50 @@ public class UpstreamService {
                 .retrieve()
                 .bodyToMono(new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {})
                 .timeout(Duration.ofMillis(props.getResilience().getSlowCallDurationMs() + 1000))
-                .map(resp -> {
+                .flatMap(resp -> {
                     long elapsed = System.currentTimeMillis() - start;
                     circuitBreaker.onSuccess(elapsed);
                     metrics.incr("gw.upstream.ok");
-                    cachePut(body, resp);
-                    return resp;
+                    return answerCache.put(body, resp)
+                            .onErrorResume(error -> {
+                                metrics.incr("gw.cache.write_error");
+                                log.warn("[{}] 共享缓存写入失败: {}", traceId, error.toString());
+                                return Mono.empty();
+                            })
+                            .thenReturn(resp);
                 })
                 .onErrorResume(err -> {
                     long elapsed = System.currentTimeMillis() - start;
                     circuitBreaker.onFailure(elapsed);
                     metrics.incr("gw.upstream.error");
                     log.warn("[{}] 上游调用失败({}ms): {}", traceId, elapsed, err.toString());
-                    return Mono.just(fallbackChain(downstreamPath, body, traceId));
+                    return fallbackChain(body, traceId);
                 })
                 .doFinally(s -> bulkhead.release());
     }
 
     /** 多级降级链: 缓存答案 → 兜底话术 (溯源不丢, 硬降级无源)。 */
-    private Map<String, Object> fallbackChain(String path, Map<String, Object> body, String traceId) {
-        Map<String, Object> cached = cacheGet(body);
-        if (cached != null) {
-            metrics.incr("gw.degrade.cache");
-            Map<String, Object> resp = new LinkedHashMap<>(cached);
-            resp.put("trace_id", traceId);
-            resp.put("degraded", true);
-            resp.put("degrade_level", "cache");
-            return resp;
-        }
-        metrics.incr("gw.degrade.fallback");
-        return degraded(traceId, "系统繁忙, 请稍后重试(已保障不产生不可靠回答)");
+    private Mono<Map<String, Object>> fallbackChain(
+            Map<String, Object> body,
+            String traceId) {
+        return answerCache.get(body)
+                .map(cached -> {
+                    metrics.incr("gw.degrade.cache");
+                    Map<String, Object> resp = new LinkedHashMap<>(cached);
+                    resp.put("trace_id", traceId);
+                    resp.put("degraded", true);
+                    resp.put("degrade_level", "cache");
+                    return resp;
+                })
+                .onErrorResume(error -> {
+                    metrics.incr("gw.cache.read_error");
+                    log.warn("[{}] 共享缓存读取失败: {}", traceId, error.toString());
+                    return Mono.empty();
+                })
+                .switchIfEmpty(Mono.fromSupplier(() -> {
+                    metrics.incr("gw.degrade.fallback");
+                    return degraded(traceId, "系统繁忙, 请稍后重试(已保障不产生不可靠回答)");
+                }));
     }
 
     private Map<String, Object> degraded(String traceId, String text) {
@@ -131,28 +147,6 @@ public class UpstreamService {
         resp.put("degraded", true);
         resp.put("degrade_level", "safe_fallback");
         return resp;
-    }
-
-    private String cacheKey(Map<String, Object> body) {
-        Object q = body == null ? null : body.get("question");
-        Object tenant = body == null ? null : body.get("tenant_id");
-        return q == null ? null : String.valueOf(tenant) + "\u0000" + q;
-    }
-
-    private synchronized void cachePut(Map<String, Object> body, Map<String, Object> resp) {
-        String k = cacheKey(body);
-        if (k == null || resp == null) return;
-        Object fb = resp.get("fallback");
-        if (Boolean.TRUE.equals(fb)) return;  // 不缓存兜底
-        if (answerCache.size() > 500) {
-            answerCache.remove(answerCache.keySet().iterator().next());
-        }
-        answerCache.put(k, resp);
-    }
-
-    private synchronized Map<String, Object> cacheGet(Map<String, Object> body) {
-        String k = cacheKey(body);
-        return k == null ? null : answerCache.get(k);
     }
 
     public CircuitBreaker getCircuitBreaker() { return circuitBreaker; }

@@ -1,7 +1,7 @@
 package com.example.gateway.filter;
 
 import com.example.gateway.auth.JwtService;
-import com.example.gateway.auth.TokenBucketRateLimiter;
+import com.example.gateway.auth.TenantRateLimiter;
 import com.example.gateway.config.GatewayProperties;
 import com.example.gateway.observability.GatewayMetrics;
 import org.slf4j.Logger;
@@ -34,11 +34,11 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
 
     private final GatewayProperties props;
     private final JwtService jwtService;
-    private final TokenBucketRateLimiter rateLimiter;
+    private final TenantRateLimiter rateLimiter;
     private final GatewayMetrics metrics;
 
     public AuthQuotaFilter(GatewayProperties props, JwtService jwtService,
-                           TokenBucketRateLimiter rateLimiter, GatewayMetrics metrics) {
+                           TenantRateLimiter rateLimiter, GatewayMetrics metrics) {
         this.props = props;
         this.jwtService = jwtService;
         this.rateLimiter = rateLimiter;
@@ -69,20 +69,29 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
 
         int qps = "pro".equalsIgnoreCase(ctx.plan())
                 ? props.getQuota().getProQps() : props.getQuota().getFreeQps();
-        if (!rateLimiter.tryConsume(ctx.tenantId(), qps)) {
-            metrics.incr("gw.quota.reject");
-            return deny(exchange, HttpStatus.TOO_MANY_REQUESTS,
-                    "请求过于频繁, 已达套餐配额上限, 请稍后重试或升级套餐");
-        }
-
-        // 多租户强制注入 (下游据此追加租户过滤, 杜绝越权)
-        var mutated = exchange.getRequest().mutate()
-                .header(TENANT_HEADER, ctx.tenantId())
-                .build();
-        exchange.getAttributes().put("tenantId", ctx.tenantId());
-        exchange.getAttributes().put("plan", ctx.plan());
-        metrics.incr("gw.auth.ok");
-        return chain.filter(exchange.mutate().request(mutated).build());
+        return rateLimiter.tryConsume(ctx.tenantId(), qps)
+                .onErrorResume(error -> {
+                    metrics.incr("gw.quota.backend_error");
+                    log.error("配额存储不可用，按失败关闭策略拒绝请求", error);
+                    return deny(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                            "配额服务暂不可用，请稍后重试")
+                            .then(Mono.<Boolean>empty());
+                })
+                .flatMap(allowed -> {
+                    if (!allowed) {
+                        metrics.incr("gw.quota.reject");
+                        return deny(exchange, HttpStatus.TOO_MANY_REQUESTS,
+                                "请求过于频繁，已达到套餐配额上限");
+                    }
+                    // JWT tenant always replaces any caller-supplied tenant header.
+                    var mutated = exchange.getRequest().mutate()
+                            .header(TENANT_HEADER, ctx.tenantId())
+                            .build();
+                    exchange.getAttributes().put("tenantId", ctx.tenantId());
+                    exchange.getAttributes().put("plan", ctx.plan());
+                    metrics.incr("gw.auth.ok");
+                    return chain.filter(exchange.mutate().request(mutated).build());
+                });
     }
 
     private Mono<Void> deny(ServerWebExchange exchange, HttpStatus status, String msg) {

@@ -4,6 +4,9 @@ server:
 spring:
   application:
     name: rag-gateway
+  data:
+    redis:
+      url: "${REDIS_URL:redis://127.0.0.1:6379}"
   cloud:
     gateway:
       server:
@@ -40,8 +43,16 @@ gateway:
     bulkhead-max-concurrent: 50      # 核心查询信号量隔离上限
   health-check:
     interval-ms: 5000
+  distributed:
+    enabled: "${GATEWAY_DISTRIBUTED_ENABLED:false}"
+    key-prefix: "${GATEWAY_REDIS_KEY_PREFIX:ragprima:gateway}"
+    redis-timeout-ms: 500
+    cache-ttl-seconds: 300
 
 management:
+  health:
+    redis:
+      enabled: "${GATEWAY_DISTRIBUTED_ENABLED:false}"
   endpoints:
     web:
       exposure:

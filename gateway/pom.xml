@@ -20,6 +20,7 @@
     <properties>
         <java.version>17</java.version>
         <spring-cloud.version>2025.0.2</spring-cloud.version>
+        <surefire.forkCount>1</surefire.forkCount>
     </properties>
 
     <dependencyManagement>
@@ -45,6 +46,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
 
         <!-- JWT 鉴权 (HS256) -->
@@ -89,9 +94,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <forkCount>1</forkCount>
+                    <forkCount>${surefire.forkCount}</forkCount>
                     <reuseForks>true</reuseForks>
-                    <argLine>-Xms32m -Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=160m</argLine>
+                    <argLine>-Xms24m -Xmx192m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m</argLine>
                     <systemPropertyVariables>
                         <java.io.tmpdir>${java.io.tmpdir}</java.io.tmpdir>
                     </systemPropertyVariables>

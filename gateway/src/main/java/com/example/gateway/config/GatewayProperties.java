@@ -13,6 +13,7 @@ public class GatewayProperties {
     private Quota quota = new Quota();
     private Resilience resilience = new Resilience();
     private HealthCheck healthCheck = new HealthCheck();
+    private Distributed distributed = new Distributed();
 
     public static class Upstream {
         private String primary = "http://127.0.0.1:8000";
@@ -84,6 +85,22 @@ public class GatewayProperties {
         public void setIntervalMs(long v) { this.intervalMs = v; }
     }
 
+    public static class Distributed {
+        private boolean enabled = false;
+        private String keyPrefix = "ragprima:gateway";
+        private long redisTimeoutMs = 500;
+        private long cacheTtlSeconds = 300;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean v) { this.enabled = v; }
+        public String getKeyPrefix() { return keyPrefix; }
+        public void setKeyPrefix(String v) { this.keyPrefix = v; }
+        public long getRedisTimeoutMs() { return redisTimeoutMs; }
+        public void setRedisTimeoutMs(long v) { this.redisTimeoutMs = v; }
+        public long getCacheTtlSeconds() { return cacheTtlSeconds; }
+        public void setCacheTtlSeconds(long v) { this.cacheTtlSeconds = v; }
+    }
+
     public Upstream getUpstream() { return upstream; }
     public void setUpstream(Upstream v) { this.upstream = v; }
     public Auth getAuth() { return auth; }
@@ -94,4 +111,6 @@ public class GatewayProperties {
     public void setResilience(Resilience v) { this.resilience = v; }
     public HealthCheck getHealthCheck() { return healthCheck; }
     public void setHealthCheck(HealthCheck v) { this.healthCheck = v; }
+    public Distributed getDistributed() { return distributed; }
+    public void setDistributed(Distributed v) { this.distributed = v; }
 }

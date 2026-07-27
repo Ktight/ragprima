@@ -1,6 +1,8 @@
 package com.example.gateway.auth;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,7 +14,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * 生产换 Redis 分布式令牌桶以支持多网关实例共享配额。
  */
 @Component
-public class TokenBucketRateLimiter {
+@ConditionalOnProperty(
+        name = "gateway.distributed.enabled",
+        havingValue = "false",
+        matchIfMissing = true)
+public class TokenBucketRateLimiter implements TenantRateLimiter {
 
     private static final class Bucket {
         double tokens;
@@ -27,7 +33,8 @@ public class TokenBucketRateLimiter {
      * @param key      限流维度 (tenantId)
      * @param qps      每秒容量与补充速率
      */
-    public synchronized boolean tryConsume(String key, int qps) {
+    @Override
+    public synchronized Mono<Boolean> tryConsume(String key, int qps) {
         long now = System.nanoTime();
         Bucket b = buckets.computeIfAbsent(key, k -> new Bucket(qps, now));
         double elapsedSec = (now - b.lastRefillNanos) / 1_000_000_000.0;
@@ -35,11 +42,12 @@ public class TokenBucketRateLimiter {
         b.lastRefillNanos = now;
         if (b.tokens >= 1.0) {
             b.tokens -= 1.0;
-            return true;
+            return Mono.just(true);
         }
-        return false;
+        return Mono.just(false);
     }
 
+    @Override
     public void reset() {
         buckets.clear();
     }

@@ -74,7 +74,7 @@ def test_pipeline_fallback_on_no_context(tmp_path):
 
 
 def test_api_health_and_query(tmp_path):
-    fastapi = pytest.importorskip("fastapi")
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
 
     import rag.service.api as api_mod

@@ -13,7 +13,6 @@ from rag.interfaces.base import Embedder, LLMClient, Reranker
 from rag.models import ScoredChunk
 from rag.text_utils import tokenize as _tokenize
 
-
 # ---------------------------------------------------------------- Embedder
 
 

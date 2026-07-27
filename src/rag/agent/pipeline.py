@@ -9,7 +9,6 @@ from __future__ import annotations
 import time
 
 from rag.agent.arbiter import Arbiter, Decision
-from rag.agent.evaluator import Evaluator
 from rag.agent.loop import AgentLoop
 from rag.agent.memory import InMemoryShortTerm, LongTermMemory
 from rag.agent.models import AgentAnswer, AgentState, Intent

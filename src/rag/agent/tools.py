@@ -12,7 +12,8 @@ import ast
 import operator
 import time
 from abc import ABC, abstractmethod
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from rag.agent.models import ToolCall
 from rag.config import Settings

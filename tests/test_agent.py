@@ -8,7 +8,6 @@ from rag.agent.router import Router
 from rag.config import get_settings
 from rag.generation.models import MockEmbedder, MockLLMClient
 
-
 # ---------------------------------------------------------------- 状态机 (A0)
 
 

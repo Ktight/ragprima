@@ -20,6 +20,8 @@ build/
 
 # Java / Maven
 gateway/target/
+gateway/hs_err_pid*.log
+gateway/replay_pid*.log
 *.class
 
 # Runtime data and local databases
@@ -39,4 +41,3 @@ data/index/
 .idea/
 .DS_Store
 Thumbs.db
-

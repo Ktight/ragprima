@@ -8,8 +8,8 @@ from rag.generation.generator import SAFE_FALLBACK_TEXT, Generator
 from rag.generation.models import MockLLMClient
 from rag.generation.prompt import build_prompt
 from rag.models import Chunk, ScoredChunk
-from rag.retrieval.retriever import RetrievalResult
 from rag.retrieval.pre_retrieval import prepare_query
+from rag.retrieval.retriever import RetrievalResult
 
 
 def _result(texts, confidence=0.8, below=False):

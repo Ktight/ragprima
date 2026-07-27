@@ -7,7 +7,8 @@ L1 规则 (正则/词典, 零 LLM) → L2 语义 (embedding 相似度) → L3 LL
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 
 from rag.agent.models import Intent, RouteDecision, RouteLayer
 from rag.config import Settings

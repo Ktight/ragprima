@@ -6,18 +6,6 @@
 
 from __future__ import annotations
 
-from rag.config import Settings, get_settings
-from rag.generation.models import build_embedder, build_llm, build_reranker
-from rag.indexing.pipeline import IndexingPipeline
-from rag.interfaces.base import Embedder, LLMClient, Reranker, SparseIndex, VectorStore
-from rag.cache.semantic_cache import SemanticCache
-from rag.generation.generator import Generator
-from rag.retrieval.retriever import Retriever
-from rag.service.pipeline import QueryPipeline
-from rag.storage.metadata_store import MetadataStore
-from rag.storage.sparse_index import build_sparse_index
-from rag.storage.vector_store import build_vector_store
-
 from rag.agent.arbiter import Arbiter
 from rag.agent.evaluator import Evaluator
 from rag.agent.loop import AgentLoop
@@ -25,6 +13,17 @@ from rag.agent.memory import InMemoryShortTerm, LongTermMemory
 from rag.agent.pipeline import AgentPipeline
 from rag.agent.router import Router
 from rag.agent.tools import ToolRegistry
+from rag.cache.semantic_cache import SemanticCache
+from rag.config import Settings, get_settings
+from rag.generation.generator import Generator
+from rag.generation.models import build_embedder, build_llm, build_reranker
+from rag.indexing.pipeline import IndexingPipeline
+from rag.interfaces.base import Embedder, LLMClient, Reranker, SparseIndex, VectorStore
+from rag.retrieval.retriever import Retriever
+from rag.service.pipeline import QueryPipeline
+from rag.storage.metadata_store import MetadataStore
+from rag.storage.sparse_index import build_sparse_index
+from rag.storage.vector_store import build_vector_store
 
 
 class Container:

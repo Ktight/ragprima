@@ -24,7 +24,7 @@ def main() -> None:
     p_ingest.add_argument("--tenant", default=None, help="租户 ID")
     p_ingest.add_argument("--no-activate", action="store_true", help="仅 staged 不激活")
 
-    p_ver = sub.add_parser("versions", help="列出索引版本")
+    sub.add_parser("versions", help="列出索引版本")
 
     p_rb = sub.add_parser("rollback", help="回滚到指定索引版本")
     p_rb.add_argument("index_version", help="目标版本号")

@@ -44,8 +44,9 @@ Python 侧本体仅依赖 `pydantic` / `pydantic-settings`，其余全部为**�
 `mock` 模式下 Embedder / Reranker / LLM 全部为确定性本地实现，**不联网、不下载模型、不占用 GPU**，用于跑通链路、开发与测试。
 
 ```powershell
-# 1. 安装（含解析 + 服务 + 开发依赖，不含重型模型库）
-pip install -e ".[parse,serve,dev]"
+# 1. 初始化项目环境
+# 脚本把 Python、依赖缓存和临时文件全部放在当前 D 盘项目目录
+.\scripts\bootstrap.ps1
 
 # 2. 复制配置（默认即为全 mock）
 Copy-Item .env.example .env
@@ -72,9 +73,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -ContentType app
 运行测试确认环境就绪：
 
 ```powershell
-pytest                    # 期望 59 passed
-python -m rag.eval        # RAG 评测（mock: Recall 100% / Accuracy 85%）
-python -m rag.agent.eval  # Agent 评测（mock: 100%/100%/100%）
+.\scripts\verify.ps1      # Python lint/test/eval + Java test
 ```
 
 ---
@@ -159,10 +158,10 @@ uvicorn rag.service.api:app --host 0.0.0.0 --port 8000
 网关位于 `gateway/`，部署在 Python 服务**前面**，提供鉴权、多租户、限流、熔断、降级、可观测；Python 侧零改动。
 
 ```powershell
-# 构建（离线；offline-settings.xml 用本地 .m2 镜像，绕过 _remote.repositories 校验）
-mvn -s offline-settings.xml -DskipTests package   # 产出 target/rag-gateway-3.0.0.jar
+# 构建（依赖缓存由项目脚本固定到 D 盘 .cache/m2）
+mvn -s settings.xml -DskipTests package   # 产出 target/rag-gateway-3.0.0.jar
 # 测试
-mvn -s offline-settings.xml test                  # 期望 15 passed
+mvn -s settings.xml test                  # 期望 15 passed
 # 启动（默认监听 8080；需 Python 主/备集群分别运行于 8000/8001）
 java -jar target/rag-gateway-3.0.0.jar
 ```
@@ -238,8 +237,8 @@ java -jar target/rag-gateway-3.0.0.jar
 - **chroma 后端未实现**：`RAG_STORAGE__VECTOR_BACKEND=chroma` 目前会因缺 `rag/storage/chroma_store.py` 报错，需要先实现该类。元数据/版本已用 SQLite 持久化。
 - **首次切 bge 会下载模型**：需联网（或配 `HF_ENDPOINT` 镜像 / 离线预置权重）。
 - **LLM 需要外部 API**：`openai` 模式必须能访问配置的 `base_url`，否则生成失败（网关会优雅降级为安全兜底）。
-- **网关离线构建**：必须带 `-s offline-settings.xml`，否则本地缓存件的 `_remote.repositories` 校验会阻断。
-- **`ruff`** 在 Python 3.14 下安装受阻，当前以 `pytest` 作为质量门禁。
+- **首次构建需下载依赖**：请使用 `scripts/bootstrap.ps1` 和 `scripts/verify.ps1`，脚本会把 Python、Maven、模型和临时缓存固定在当前 D 盘项目目录。
+- **开发 Python 版本**：项目脚本固定使用 uv 托管的 Python 3.11，并以 `ruff + pytest + RAG/Agent 评测` 作为统一质量门禁。
 
 ---
 

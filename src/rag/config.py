@@ -97,6 +97,19 @@ class SecuritySettings(BaseSettings):
     max_request_bytes: int = 1_048_576
 
 
+class EvaluationSettings(BaseSettings):
+    """Release-gate thresholds for deterministic offline evaluation."""
+
+    rag_recall_min: float = 0.80
+    rag_accuracy_min: float = 0.80
+    rag_source_recall_min: float = 1.0
+    rag_citation_accuracy_min: float = 1.0
+    rag_no_answer_accuracy_min: float = 1.0
+    agent_route_accuracy_min: float = 0.80
+    agent_guard_compliance_min: float = 1.0
+    agent_assertion_pass_min: float = 1.0
+
+
 class Settings(BaseSettings):
     """全局配置根。环境变量前缀 RAG_，嵌套用 __ 分隔 (如 RAG_RETRIEVAL__RERANK_TOP_K)。"""
 
@@ -118,6 +131,7 @@ class Settings(BaseSettings):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     security: SecuritySettings = Field(default_factory=SecuritySettings)
+    evaluation: EvaluationSettings = Field(default_factory=EvaluationSettings)
 
 
 _settings: Settings | None = None

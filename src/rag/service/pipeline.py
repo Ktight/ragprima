@@ -15,6 +15,7 @@ from rag.models import Answer, QueryRequest
 from rag.observability import get_logger, trace_context
 from rag.observability.metrics import METRICS
 from rag.retrieval.retriever import Retriever
+from rag.safety import prompt_injection_reason
 
 log = get_logger(__name__)
 
@@ -50,6 +51,17 @@ class QueryPipeline:
             return answer
 
     def _run_inner(self, request: QueryRequest, trace_id: str) -> Answer:
+        safety_reason = prompt_injection_reason(request.question)
+        if safety_reason:
+            METRICS.incr(f"safety.blocked.{safety_reason}")
+            log.warning("blocked unsafe query: %s", safety_reason)
+            return Answer(
+                text=SAFE_FALLBACK_TEXT,
+                confidence=0.0,
+                trace_id=trace_id,
+                fallback=True,
+            )
+
         # 语义缓存 (条件短路)
         if self.cache is not None:
             hit = self.cache.get(request.question, request.tenant_id, self.index_version)

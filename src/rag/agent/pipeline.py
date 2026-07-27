@@ -19,6 +19,7 @@ from rag.generation.generator import SAFE_FALLBACK_TEXT, Generator
 from rag.models import Answer, QueryRequest
 from rag.observability import get_logger, trace_context
 from rag.observability.metrics import METRICS
+from rag.safety import prompt_injection_reason
 from rag.service.pipeline import QueryPipeline
 
 log = get_logger(__name__)
@@ -70,6 +71,18 @@ class AgentPipeline:
 
     def _run_inner(self, request: QueryRequest, trace_id: str) -> AgentAnswer:
         sid = request.session_id or ""
+
+        safety_reason = prompt_injection_reason(request.question)
+        if safety_reason:
+            METRICS.incr(f"safety.blocked.{safety_reason}")
+            log.warning("blocked unsafe agent query: %s", safety_reason)
+            return AgentAnswer(
+                text=SAFE_FALLBACK_TEXT,
+                confidence=0.0,
+                trace_id=trace_id,
+                fallback=True,
+                stop_reason=f"safety:{safety_reason}",
+            )
 
         # 1. 路由 (漏斗)
         route = self.router.route(request.question)

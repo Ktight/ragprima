@@ -49,6 +49,14 @@ class Generator:
                           trace_id=trace_id, fallback=True)
 
         sources = self._bind_provenance(text, retrieval)
+        if not sources:
+            log.warning("生成结果没有有效引用，触发安全降级")
+            return Answer(
+                text=SAFE_FALLBACK_TEXT,
+                confidence=retrieval.confidence,
+                trace_id=trace_id,
+                fallback=True,
+            )
         return Answer(
             text=text,
             confidence=retrieval.confidence,
@@ -60,7 +68,7 @@ class Generator:
     def _bind_provenance(self, text: str, retrieval: RetrievalResult) -> list[Provenance]:
         """答案句 -> 来源片段 1:N 绑定 (FR-3.2)。
 
-        优先用答案中的 [编号] 引用对齐; 无显式引用时, 每句回退绑定 Top-1 来源。
+        仅接受答案中的有效 [编号] 引用；缺失或越界引用由调用方安全降级。
         """
         chunks = retrieval.chunks
         sentences = [s.strip() for s in _SENT_SPLIT.split(text) if s.strip()]
@@ -71,8 +79,6 @@ class Generator:
             for n in cited:
                 if 1 <= n <= len(chunks):
                     targets.append(chunks[n - 1])
-            if not targets:
-                targets = [chunks[0]]
             for sc in targets:
                 prov.append(
                     Provenance(

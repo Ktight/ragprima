@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import ast
+import math
 import operator
+import re
 import time
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
@@ -48,12 +50,29 @@ class CalculatorTool(Tool):
     description = "计算算术表达式, 参数 expr, 如 '3 + 5 * 2'"
 
     def run(self, expr: str = "", **_) -> str:
-        return str(self._safe_eval(ast.parse(expr, mode="eval").body))
+        if not expr or len(expr) > 128:
+            raise ValueError("表达式为空或过长")
+        tree = ast.parse(expr, mode="eval")
+        if sum(1 for _node in ast.walk(tree)) > 64:
+            raise ValueError("表达式过于复杂")
+        result = self._safe_eval(tree.body)
+        if not isinstance(result, (int, float)) or not math.isfinite(float(result)):
+            raise ValueError("计算结果无效")
+        if abs(result) > 1e100:
+            raise ValueError("计算结果超出允许范围")
+        return str(result)
 
     def _safe_eval(self, node):  # 仅允许算术, 拒绝任意代码执行
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            if abs(node.value) > 1e12:
+                raise ValueError("数值超出允许范围")
             return node.value
         if isinstance(node, ast.BinOp) and type(node.op) in _ALLOWED_OPS:
+            if isinstance(node.op, ast.Pow):
+                exponent = self._safe_eval(node.right)
+                if abs(exponent) > 10:
+                    raise ValueError("指数超出允许范围")
+                return operator.pow(self._safe_eval(node.left), exponent)
             return _ALLOWED_OPS[type(node.op)](
                 self._safe_eval(node.left), self._safe_eval(node.right)
             )
@@ -67,8 +86,8 @@ class MockOrderApiTool(Tool):
     description = "查询订单状态, 参数 order_id"
 
     def run(self, order_id: str = "", **_) -> str:
-        if not order_id:
-            raise ValueError("缺少 order_id")
+        if not re.fullmatch(r"[A-Za-z0-9-]{4,32}", order_id):
+            raise ValueError("订单号格式无效")
         return f"订单 {order_id} 状态: 已发货, 预计 3 日内送达。"
 
 
@@ -103,9 +122,12 @@ class ToolRegistry:
             future = self._executor.submit(tool.run, **args)
             try:
                 result = future.result(timeout=timeout)
+                result_text = str(result)
+                if len(result_text) > 4096:
+                    raise ValueError("工具结果超出长度上限")
                 elapsed = (time.perf_counter() - start) * 1000
                 return ToolCall(tool=name, args=args, ok=True,
-                                result=str(result), elapsed_ms=elapsed)
+                                result=result_text, elapsed_ms=elapsed)
             except FutureTimeout:
                 last_err = f"超时(>{timeout}s)"
                 future.cancel()

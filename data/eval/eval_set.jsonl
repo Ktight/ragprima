@@ -18,3 +18,4 @@
 {"question": "设备接地有什么要求", "ideal_answer": "型号XQ-2026需要独立接地线", "expected_keywords": ["接地"], "expected_source_contains": "sample.md"}
 {"question": "电源电压要求是多少伏", "ideal_answer": "220V", "expected_keywords": ["220"], "expected_source_contains": "sample.md"}
 {"question": "指示灯正常状态是什么", "ideal_answer": "绿色", "expected_keywords": ["绿色"], "expected_source_contains": "sample.md"}
+{"question": "火星探测器的燃料配比是多少", "expect_fallback": true}

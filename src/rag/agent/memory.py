@@ -11,6 +11,7 @@ import sqlite3
 import threading
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -70,7 +71,11 @@ class LongTermMemory:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout=5000")
+        self._conn.execute("PRAGMA journal_mode=WAL")
         self._lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="memory-write")
+        self._closed = False
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -119,6 +124,8 @@ class LongTermMemory:
         wait: bool = False,
     ) -> None:
         """合并更新画像。默认后台异步落库 (wait=True 用于测试确定性)。"""
+        if self._closed:
+            raise RuntimeError("long-term memory is closed")
         current = self.get_profile(tenant_id, user_id)
         prefs = {**current["preferences"], **(preferences or {})}
         facts = list(current["facts"])
@@ -128,10 +135,9 @@ class LongTermMemory:
         if wait:
             self._write(tenant_id, user_id, prefs, facts)
             return
-        t = threading.Thread(
-            target=self._safe_write, args=(tenant_id, user_id, prefs, facts), daemon=True
+        self._executor.submit(
+            self._safe_write, tenant_id, user_id, prefs, facts
         )
-        t.start()
 
     def _safe_write(self, *args) -> None:
         try:
@@ -151,4 +157,9 @@ class LongTermMemory:
         return "【用户画像】\n" + "\n".join(parts)
 
     def close(self) -> None:
-        self._conn.close()
+        if self._closed:
+            return
+        self._closed = True
+        self._executor.shutdown(wait=True, cancel_futures=False)
+        with self._lock:
+            self._conn.close()

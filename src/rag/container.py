@@ -116,6 +116,9 @@ class Container:
 
     def close(self) -> None:
         """Release persistent store connections deterministically."""
+        if self._long_term is not None:
+            self._long_term.close()
+            self._long_term = None
         for store in (self.vector_store, self.sparse_index):
             close = getattr(store, "close", None)
             if close is not None:

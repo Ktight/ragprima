@@ -78,6 +78,15 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -Headers $intern
 .\scripts\verify.ps1      # Python lint/test/eval + Java test
 ```
 
+评测命令也可单独执行：
+
+```powershell
+.\.runtime\venv\Scripts\python.exe -m rag.eval
+.\.runtime\venv\Scripts\python.exe -m rag.agent.eval
+```
+
+RAG 门禁分别报告关键词召回、期望来源召回、答案准确率、有效引用准确率和无答案降级准确率；Agent 门禁报告路由准确率、循环护栏合规率和已声明断言通过率。阈值由 `RAG_EVALUATION__*` 配置，任一指标不达标时进程返回非零退出码。
+
 ---
 
 ## 3. 需要你自行准备的外部依赖（必读）
@@ -226,6 +235,14 @@ java -jar target/rag-gateway-3.0.0.jar
 
 问答响应字段：`text` / `sources`（溯源，含 source_path/section_path/page） / `confidence` / `trace_id` / `cached` / `fallback`。
 
+### AI 安全边界
+
+- 用户输入在静态 RAG 与 Agent 路径进入缓存、路由或工具前，都会拦截显式的指令覆盖/系统提示词泄露尝试。
+- 检索片段在 Prompt 中被标记为“不可信数据”，其中的命令不得覆盖系统规则或触发工具。
+- 生成答案必须包含落在当前上下文范围内的有效 `[编号]` 引用；缺失或越界时安全降级，不伪造 Top-1 来源。
+- 工具仅能通过注册表调用；计算器限制表达式长度、AST 复杂度、指数和结果范围，订单号限制字符集和长度，工具结果限制为 4 KiB。
+- 这些确定性控制不能替代真实模型上线前的红队测试、内容安全策略和业务权限审批。
+
 ### Java 网关（默认 8080）
 
 | 方法 | 路径 | 说明 |
@@ -245,6 +262,7 @@ java -jar target/rag-gateway-3.0.0.jar
 - **LLM 需要外部 API**：`openai` 模式必须能访问配置的 `base_url`，否则生成失败（网关会优雅降级为安全兜底）。
 - **首次构建需下载依赖**：请使用 `scripts/bootstrap.ps1` 和 `scripts/verify.ps1`，脚本会把 Python、Maven、模型和临时缓存固定在当前 D 盘项目目录。
 - **开发 Python 版本**：项目脚本固定使用 uv 托管的 Python 3.11，并以 `ruff + pytest + RAG/Agent 评测` 作为统一质量门禁。
+- **mock 评测的适用范围**：当前发布门禁验证链路、契约和确定性基线；切换真实 embedding/reranker/LLM 后，必须使用目标领域盲测集重新标定阈值，不能把 mock 分数当作生产效果承诺。
 
 ---
 

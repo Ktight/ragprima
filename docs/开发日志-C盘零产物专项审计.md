@@ -105,3 +105,29 @@ Codex 安装内容或 Codex 受管会话目录；这些内容不属于项目交�
 在可控制、可归属的项目范围内，未发现 C 盘项目产物，且新增自动门禁防止后续初始化、测试和构建
 从非 D 盘仓库开始。操作系统、Codex 应用和既有第三方运行时本身是否占用 C 盘不属于该仓库可控制范围，
 不能通过移动项目文件安全消除；项目交付物与本任务生成物的“只写 D 盘”要求已自动化。
+
+## 8. 推送后的启动与复测
+
+### 启动编排问题
+
+1. `Start-Process` 在当前宿主环境合并同时存在的 `PATH` 与 `Path` 时抛出重复键异常。
+2. 尝试改用 `ProcessStartInfo` 构造去重环境，但当前 Windows PowerShell/.NET 返回空的
+   `Environment`/`EnvironmentVariables` 字典，方案失败。
+3. 使用原生长运行会话直接启动服务成功。执行 Python/Java 前已设置 D 盘 TEMP/TMP；
+   Java 额外使用 D 盘 `java.io.tmpdir`，项目日志和运行目录位于
+   `.runtime\live-20260728`。
+4. Python 首次被误判为未启动，是因为检查了不存在的 `/health/ready`，服务实际端点为
+   `/live` 与 `/ready`。改用真实端点后两者均返回 200。
+
+这些失败均发生在启动编排层：没有改动业务代码、没有写 C 盘项目文件，也没有把失败包装成成功。
+
+### 最终在线证据
+
+- Python `/live`：200，`{"status":"alive"}`。
+- Python `/ready`：200，`{"status":"ready"}`。
+- Gateway `/`：200，CSP 为仅同源脚本与样式。
+- Gateway `/actuator/health/readiness`：200，状态 `UP`。
+- 无 JWT 查询：401。
+- 有效 JWT 查询：200，`fallback=false`、`confidence=0.7857`、1 条来源和 Trace ID。
+- 远端 `ragprima/codex/delivery-remediation` 指向专项提交；
+  `ragprima/main` 保持 `22a178eabb8a196d1522caf49a30afafe30e7c1c`，未写入。

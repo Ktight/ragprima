@@ -123,7 +123,21 @@ async def reject_oversized_requests(request: Request, call_next):
                 return JSONResponse(status_code=413, content={"detail": "request body too large"})
         except ValueError:
             return JSONResponse(status_code=400, content={"detail": "invalid content-length"})
+    if request.method in {"POST", "PUT", "PATCH"}:
+        body = await request.body()
+        if len(body) > maximum:
+            return JSONResponse(status_code=413, content={"detail": "request body too large"})
     return await call_next(request)
+
+
+@app.middleware("http")
+async def apply_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
 
 
 @app.get("/live")
@@ -175,8 +189,21 @@ def ingest(
     try:
         path = _resolve_ingest_path(req.path)
         version = _container.indexing_pipeline().ingest(path, tenant_id=tenant_id)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        if "already has an indexing operation" in str(exc):
+            raise HTTPException(
+                status_code=409,
+                detail="tenant already has an indexing operation",
+            ) from exc
+        log.error("ingest dependency failure: %s", exc)
+        raise HTTPException(status_code=503, detail="ingest dependency unavailable") from exc
+    except Exception as exc:
+        log.exception("unexpected ingest failure")
+        raise HTTPException(status_code=500, detail="unexpected ingest failure") from exc
     if _container.cache:
         _container.cache.clear()
     return IngestResponse(

@@ -91,6 +91,8 @@ def test_api_health_and_query(tmp_path):
     live = client.get("/live", headers={"X-Trace-Id": "gateway-trace-123"})
     assert live.json()["status"] == "alive"
     assert live.headers["X-Trace-Id"] == "gateway-trace-123"
+    assert live.headers["Cache-Control"] == "no-store"
+    assert live.headers["X-Content-Type-Options"] == "nosniff"
     assert client.get("/health").json()["status"] == "alive"
     assert client.get(
         "/ready", headers={"X-Tenant-Id": "tenant-a"}
@@ -178,6 +180,71 @@ def test_api_rejects_untrusted_ingest_paths(tmp_path):
         ).status_code == 413
     finally:
         settings.security.max_request_bytes = original_limit
+
+
+def test_api_enforces_body_limit_without_content_length(tmp_path):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    import rag.service.api as api_mod
+
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    settings.security.internal_token = "test-internal-token-that-is-at-least-32-bytes"
+    settings.security.max_request_bytes = 32
+    api_mod._container = Container(settings)
+    client = TestClient(api_mod.app)
+
+    response = client.post(
+        "/query",
+        content=iter([b'{"question":"', b"x" * 100, b'"}']),
+        headers={
+            "X-Internal-Token": settings.security.internal_token.get_secret_value(),
+            "X-Tenant-Id": "tenant-a",
+            "Transfer-Encoding": "chunked",
+        },
+    )
+    assert response.status_code == 413
+
+
+def test_ingest_maps_conflict_and_dependency_failures(tmp_path, monkeypatch):
+    pytest.importorskip("fastapi")
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+
+    import rag.service.api as api_mod
+
+    settings = get_settings()
+    settings.storage.metadata_db = tmp_path / "meta.db"
+    settings.storage.raw_dir = tmp_path / "raw"
+    settings.storage.raw_dir.mkdir()
+    (settings.storage.raw_dir / "d.md").write_text("# Document", encoding="utf-8")
+    settings.security.admin_token = "test-admin-token-that-is-at-least-32-bytes"
+    api_mod._container = Container(settings)
+    pipeline = Mock()
+    monkeypatch.setattr(api_mod._container, "indexing_pipeline", lambda: pipeline)
+    client = TestClient(api_mod.app)
+    headers = {
+        "X-Admin-Token": settings.security.admin_token.get_secret_value(),
+        "X-Tenant-Id": "tenant-a",
+    }
+
+    pipeline.ingest.side_effect = RuntimeError(
+        "tenant tenant-a already has an indexing operation"
+    )
+    conflict = client.post(
+        "/ingest", json={"path": "d.md"}, headers=headers
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"] == "tenant already has an indexing operation"
+
+    pipeline.ingest.side_effect = RuntimeError("redis unavailable")
+    unavailable = client.post(
+        "/ingest", json={"path": "d.md"}, headers=headers
+    )
+    assert unavailable.status_code == 503
+    assert unavailable.json()["detail"] == "ingest dependency unavailable"
 
 
 def test_query_request_limits():

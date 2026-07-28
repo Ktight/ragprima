@@ -194,6 +194,8 @@ java -jar target/rag-gateway-3.0.0.jar
 ```
 
 > 上述命令均在 `gateway/` 目录下执行。
+> 启动后访问 `http://127.0.0.1:8080/` 可打开内置问答控制台。控制台支持 RAG/Agent
+> 切换、引用与 Trace ID 核验；JWT 只保存在页面内存，不写入 localStorage/sessionStorage。
 
 ### 网关部署前必须准备的项
 
@@ -266,10 +268,13 @@ java -jar target/rag-gateway-3.0.0.jar
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/` | 同源生产问答控制台（页面本身不需要 JWT） |
 | POST | `/api/query` | → 代理到 Python `/query`（需 Bearer JWT） |
 | POST | `/api/agent/query` | → 代理到 Python `/agent/query`（需 Bearer JWT） |
-| GET | `/actuator/health` | 存活/就绪 |
+| GET | `/actuator/health/liveness` | 网关进程存活 |
+| GET | `/actuator/health/readiness` | 至少一个 RAG 上游可用时才就绪 |
 | GET | `/actuator/gwmetrics` | 网关指标 + 熔断状态 + 上游健康 |
+| GET | `/actuator/prometheus` | Prometheus/JVM/HTTP 指标 |
 
 ---
 
@@ -296,3 +301,5 @@ java -jar target/rag-gateway-3.0.0.jar
 - 最终验收结论：[docs/交付验收报告.md](docs/交付验收报告.md)
 - 开发日志：[docs/开发日志.md](docs/开发日志.md)
 - 多节点生产化开发日志：[docs/开发日志-多节点生产化.md](docs/开发日志-多节点生产化.md)
+- 全栈生产级整改日志：[docs/开发日志-生产级全栈整改.md](docs/开发日志-生产级全栈整改.md)
+- 全栈生产级整改清单：[docs/todolist-生产级全栈整改.md](docs/todolist-生产级全栈整改.md)

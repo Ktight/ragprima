@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="领域知识库 RAG 生产运维与问答控制台">
+  <title>RAG Operations Console</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">跳到问答区</a>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <div>
+          <strong>RAG Operations Console</strong>
+          <span>领域知识库 · 可信问答入口</span>
+        </div>
+      </div>
+      <div class="health" id="health" role="status" aria-live="polite">
+        <span class="health-dot"></span>
+        <span id="healthText">正在检查服务</span>
+      </div>
+    </header>
+
+    <main id="workspace" class="workspace">
+      <section class="hero">
+        <p class="eyebrow">PRODUCTION GATEWAY</p>
+        <h1>用证据回答，而不是凭空生成。</h1>
+        <p>通过同源网关访问 RAG 与 Agent，答案、引用、置信度和 Trace ID 在一个界面中完成核验。</p>
+      </section>
+
+      <div class="grid">
+        <section class="panel composer" aria-labelledby="askTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="section-index">01 / ASK</p>
+              <h2 id="askTitle">发起查询</h2>
+            </div>
+            <span class="secure-label">JWT 仅保存在当前页面内存</span>
+          </div>
+
+          <form id="queryForm">
+            <fieldset class="mode-switch">
+              <legend>查询模式</legend>
+              <label>
+                <input type="radio" name="mode" value="rag" checked>
+                <span><strong>RAG</strong><small>快速检索与引用</small></span>
+              </label>
+              <label>
+                <input type="radio" name="mode" value="agent">
+                <span><strong>Agent</strong><small>多步推理与工具路由</small></span>
+              </label>
+            </fieldset>
+
+            <label class="field">
+              <span>访问令牌 <em>必填</em></span>
+              <div class="token-row">
+                <input id="token" type="password" autocomplete="off" spellcheck="false"
+                       placeholder="粘贴 Bearer JWT，不要包含 Bearer 前缀" required>
+                <button id="toggleToken" class="icon-button" type="button" aria-label="显示令牌">显示</button>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>会话 ID <small>可选，用于连续对话</small></span>
+              <input id="sessionId" type="text" maxlength="128" autocomplete="off"
+                     placeholder="例如：ops-check-001">
+            </label>
+
+            <label class="field">
+              <span>问题 <em>必填</em></span>
+              <textarea id="question" rows="6" maxlength="4096" required
+                        placeholder="输入一个可由知识库资料回答的问题"></textarea>
+              <span class="field-meta"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 提交 <b id="charCount">0 / 4096</b></span>
+            </label>
+
+            <div class="examples" aria-label="示例问题">
+              <button type="button" data-question="安装设备前需要确认什么电压">安装前电压</button>
+              <button type="button" data-question="对比 220V 电源和接地线的安装要求">多步对比</button>
+              <button type="button" data-question="设备日常维护包含哪些步骤">维护步骤</button>
+            </div>
+
+            <div class="actions">
+              <button id="submitButton" class="primary" type="submit">
+                <span>发送查询</span><span aria-hidden="true">→</span>
+              </button>
+              <button id="clearButton" class="secondary" type="button">清空结果</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel result" aria-labelledby="answerTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="section-index">02 / VERIFY</p>
+              <h2 id="answerTitle">核验结果</h2>
+            </div>
+            <div id="resultBadges" class="badges" aria-live="polite"></div>
+          </div>
+
+          <div id="emptyState" class="empty-state">
+            <span aria-hidden="true">⌁</span>
+            <h3>等待查询</h3>
+            <p>回答将连同置信度、来源片段和链路标识显示在这里。</p>
+          </div>
+
+          <div id="loadingState" class="loading-state" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <p>正在检索可信上下文并生成回答…</p>
+          </div>
+
+          <div id="errorState" class="error-state" role="alert" hidden>
+            <strong id="errorTitle">请求失败</strong>
+            <p id="errorMessage"></p>
+            <code id="errorTrace"></code>
+          </div>
+
+          <article id="answerState" hidden>
+            <div class="answer-copy">
+              <p class="label">ANSWER</p>
+              <p id="answerText"></p>
+            </div>
+
+            <div class="confidence">
+              <div>
+                <span>置信度</span>
+                <strong id="confidenceValue">—</strong>
+              </div>
+              <div class="meter" aria-hidden="true"><i id="confidenceBar"></i></div>
+            </div>
+
+            <dl class="metadata">
+              <div><dt>Trace ID</dt><dd id="traceId">—</dd></div>
+              <div><dt>路由</dt><dd id="routeInfo">—</dd></div>
+              <div><dt>停止原因</dt><dd id="stopReason">—</dd></div>
+            </dl>
+
+            <section class="sources" aria-labelledby="sourcesTitle">
+              <div class="subheading">
+                <h3 id="sourcesTitle">证据来源</h3>
+                <span id="sourceCount">0 项</span>
+              </div>
+              <ol id="sourceList"></ol>
+            </section>
+
+            <details class="raw">
+              <summary>查看原始响应</summary>
+              <pre id="rawJson"></pre>
+            </details>
+          </article>
+        </section>
+      </div>
+    </main>
+
+    <footer>
+      <span>RAGPRIMA / GATEWAY CONSOLE</span>
+      <a href="/actuator/health" target="_blank" rel="noreferrer">服务健康</a>
+    </footer>
+  </div>
+</body>
+</html>

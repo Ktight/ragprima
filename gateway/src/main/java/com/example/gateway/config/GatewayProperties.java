@@ -1,26 +1,46 @@
 package com.example.gateway.config;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.annotation.Validated;
 
 /** 网关自定义配置绑定 (application.yml 的 gateway.* )。 */
 @Component("ragGatewayProperties")
 @ConfigurationProperties(prefix = "gateway")
+@Validated
 public class GatewayProperties {
 
+    @Valid
     private Upstream upstream = new Upstream();
+    @Valid
     private Auth auth = new Auth();
+    @Valid
     private Quota quota = new Quota();
+    @Valid
     private Resilience resilience = new Resilience();
+    @Valid
     private HealthCheck healthCheck = new HealthCheck();
+    @Valid
     private Distributed distributed = new Distributed();
 
     public static class Upstream {
+        @NotBlank
         private String primary = "http://127.0.0.1:8000";
+        @NotBlank
         private String secondary = "http://127.0.0.1:8001";
+        @NotBlank
         private String healthPath = "/health";
+        @NotBlank
         private String queryPath = "/query";
+        @NotBlank
         private String agentPath = "/agent/query";
+        @Size(min = 32, message = "gateway.upstream.internal-token must contain at least 32 characters")
         private String internalToken = "";
 
         public String getPrimary() { return primary; }
@@ -48,7 +68,9 @@ public class GatewayProperties {
     }
 
     public static class Quota {
+        @Min(1)
         private int freeQps = 2;
+        @Min(1)
         private int proQps = 20;
 
         public int getFreeQps() { return freeQps; }
@@ -58,11 +80,19 @@ public class GatewayProperties {
     }
 
     public static class Resilience {
+        @DecimalMin("1")
+        @DecimalMax("100")
         private float failureRateThreshold = 50;
+        @DecimalMin("1")
+        @DecimalMax("100")
         private float slowCallRateThreshold = 80;
+        @Min(100)
         private long slowCallDurationMs = 2000;
+        @Min(100)
         private long waitInOpenStateMs = 5000;
+        @Min(2)
         private int slidingWindowSize = 10;
+        @Min(1)
         private int bulkheadMaxConcurrent = 50;
 
         public float getFailureRateThreshold() { return failureRateThreshold; }
@@ -80,6 +110,7 @@ public class GatewayProperties {
     }
 
     public static class HealthCheck {
+        @Min(250)
         private long intervalMs = 5000;
         public long getIntervalMs() { return intervalMs; }
         public void setIntervalMs(long v) { this.intervalMs = v; }
@@ -87,8 +118,11 @@ public class GatewayProperties {
 
     public static class Distributed {
         private boolean enabled = false;
+        @NotBlank
         private String keyPrefix = "ragprima:gateway";
+        @Min(100)
         private long redisTimeoutMs = 500;
+        @Min(1)
         private long cacheTtlSeconds = 300;
 
         public boolean isEnabled() { return enabled; }

@@ -10,6 +10,7 @@ import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
 
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * 全链路 TraceId 过滤器 (J3, bg §3.6)。
@@ -22,11 +23,13 @@ public class TraceIdFilter implements WebFilter, Ordered {
 
     public static final String TRACE_HEADER = "X-Trace-Id";
     public static final String TRACE_ATTR = "traceId";
+    private static final Pattern SAFE_TRACE_ID =
+            Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String traceId = exchange.getRequest().getHeaders().getFirst(TRACE_HEADER);
-        if (traceId == null || traceId.isBlank()) {
+        if (traceId == null || !SAFE_TRACE_ID.matcher(traceId).matches()) {
             traceId = UUID.randomUUID().toString();
         }
         final String tid = traceId;

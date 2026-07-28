@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 class GatewayControllerTenantTest {
 
     @Test
-    void jwtTenantAlwaysOverridesBodyTenant() {
+    void verifiedJwtTenantIsInjectedIntoPayload() {
         UpstreamService upstream = mock(UpstreamService.class);
         when(upstream.proxy(anyString(), any(), anyString(), anyString()))
                 .thenAnswer(invocation -> Mono.just(invocation.getArgument(1)));
@@ -29,7 +29,7 @@ class GatewayControllerTenantTest {
         exchange.getAttributes().put("tenantId", "trusted-tenant");
 
         Map<String, Object> response = controller.query(
-                Map.of("question", "q", "tenant_id", "attacker-tenant"),
+                new QueryRequest("q", null, Map.of()),
                 exchange).block();
 
         assertEquals("trusted-tenant", response.get("tenant_id"));

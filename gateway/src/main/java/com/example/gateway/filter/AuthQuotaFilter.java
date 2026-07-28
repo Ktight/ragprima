@@ -55,7 +55,8 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
         String auth = exchange.getRequest().getHeaders().getFirst("Authorization");
         if (auth == null || !auth.startsWith("Bearer ")) {
             metrics.incr("gw.auth.missing");
-            return deny(exchange, HttpStatus.UNAUTHORIZED, "缺少或非法的鉴权令牌");
+            return deny(exchange, HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED",
+                    "缺少或非法的鉴权令牌");
         }
 
         JwtService.AuthContext ctx;
@@ -64,7 +65,8 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
         } catch (Exception e) {
             metrics.incr("gw.auth.invalid");
             log.warn("JWT 校验失败: {}", e.getMessage());
-            return deny(exchange, HttpStatus.UNAUTHORIZED, "令牌无效或已过期");
+            return deny(exchange, HttpStatus.UNAUTHORIZED, "AUTH_INVALID",
+                    "令牌无效或已过期");
         }
 
         int qps = "pro".equalsIgnoreCase(ctx.plan())
@@ -73,14 +75,14 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
                 .onErrorResume(error -> {
                     metrics.incr("gw.quota.backend_error");
                     log.error("配额存储不可用，按失败关闭策略拒绝请求", error);
-                    return deny(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                    return deny(exchange, HttpStatus.SERVICE_UNAVAILABLE, "QUOTA_UNAVAILABLE",
                             "配额服务暂不可用，请稍后重试")
                             .then(Mono.<Boolean>empty());
                 })
                 .flatMap(allowed -> {
                     if (!allowed) {
                         metrics.incr("gw.quota.reject");
-                        return deny(exchange, HttpStatus.TOO_MANY_REQUESTS,
+                        return deny(exchange, HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED",
                                 "请求过于频繁，已达到套餐配额上限");
                     }
                     // JWT tenant always replaces any caller-supplied tenant header.
@@ -94,12 +96,19 @@ public class AuthQuotaFilter implements WebFilter, Ordered {
                 });
     }
 
-    private Mono<Void> deny(ServerWebExchange exchange, HttpStatus status, String msg) {
+    private Mono<Void> deny(
+            ServerWebExchange exchange,
+            HttpStatus status,
+            String code,
+            String msg) {
         ServerHttpResponse resp = exchange.getResponse();
         resp.setStatusCode(status);
         resp.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        String body = "{\"error\":\"" + msg + "\",\"status\":" + status.value()
-                + ",\"fallback\":true}";
+        String traceId = (String) exchange.getAttributes()
+                .getOrDefault(TraceIdFilter.TRACE_ATTR, "");
+        String body = "{\"code\":\"" + code + "\",\"error\":\"" + msg
+                + "\",\"status\":" + status.value() + ",\"trace_id\":\""
+                + traceId + "\",\"fallback\":true}";
         DataBuffer buf = resp.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8));
         return resp.writeWith(Mono.just(buf));
     }

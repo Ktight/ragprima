@@ -9,6 +9,7 @@ import com.example.gateway.resilience.UpstreamHealth;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
@@ -28,6 +29,8 @@ import java.util.Map;
 public class UpstreamService {
 
     private static final Logger log = LoggerFactory.getLogger(UpstreamService.class);
+    private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE =
+            new ParameterizedTypeReference<>() {};
 
     private final GatewayProperties props;
     private final WebClient webClient;
@@ -87,8 +90,19 @@ public class UpstreamService {
                 .header("X-Tenant-Id", tenantId == null ? "" : tenantId)
                 .header("X-Internal-Token", props.getUpstream().getInternalToken())
                 .bodyValue(body)
-                .retrieve()
-                .bodyToMono(new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {})
+                .exchangeToMono(response -> {
+                    if (response.statusCode().is2xxSuccessful()) {
+                        return response.bodyToMono(MAP_TYPE);
+                    }
+                    if (response.statusCode().is4xxClientError()) {
+                        int status = response.statusCode().value();
+                        return response.bodyToMono(MAP_TYPE)
+                                .defaultIfEmpty(Map.of())
+                                .flatMap(errorBody -> Mono.error(
+                                        new UpstreamClientException(status, errorBody)));
+                    }
+                    return response.createException().flatMap(Mono::error);
+                })
                 .timeout(Duration.ofMillis(props.getResilience().getSlowCallDurationMs() + 1000))
                 .flatMap(resp -> {
                     long elapsed = System.currentTimeMillis() - start;
@@ -103,6 +117,10 @@ public class UpstreamService {
                             .thenReturn(resp);
                 })
                 .onErrorResume(err -> {
+                    if (err instanceof UpstreamClientException) {
+                        metrics.incr("gw.upstream.client_error");
+                        return Mono.error(err);
+                    }
                     long elapsed = System.currentTimeMillis() - start;
                     circuitBreaker.onFailure(elapsed);
                     metrics.incr("gw.upstream.error");

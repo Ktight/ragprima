@@ -3,6 +3,7 @@ package com.example.gateway.web;
 import com.example.gateway.config.GatewayProperties;
 import com.example.gateway.filter.TraceIdFilter;
 import com.example.gateway.service.UpstreamService;
+import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -11,7 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -37,22 +37,22 @@ public class GatewayController {
     }
 
     @PostMapping("/api/query")
-    public Mono<Map<String, Object>> query(@RequestBody Map<String, Object> body,
+    public Mono<Map<String, Object>> query(@Valid @RequestBody QueryRequest body,
                                            ServerWebExchange exchange) {
         return dispatch(props.getUpstream().getQueryPath(), body, exchange);
     }
 
     @PostMapping("/api/agent/query")
-    public Mono<Map<String, Object>> agentQuery(@RequestBody Map<String, Object> body,
+    public Mono<Map<String, Object>> agentQuery(@Valid @RequestBody QueryRequest body,
                                                 ServerWebExchange exchange) {
         return dispatch(props.getUpstream().getAgentPath(), body, exchange);
     }
 
-    private Mono<Map<String, Object>> dispatch(String path, Map<String, Object> body,
+    private Mono<Map<String, Object>> dispatch(String path, QueryRequest request,
                                                ServerWebExchange exchange) {
         String traceId = (String) exchange.getAttributes().getOrDefault(TraceIdFilter.TRACE_ATTR, "");
         String tenantId = (String) exchange.getAttributes().get("tenantId");
-        Map<String, Object> payload = body == null ? new LinkedHashMap<>() : new LinkedHashMap<>(body);
+        Map<String, Object> payload = request.toPayload();
         if (tenantId != null) {
             // JWT claim is authoritative. Never trust a caller-supplied tenant_id.
             payload.put("tenant_id", tenantId);

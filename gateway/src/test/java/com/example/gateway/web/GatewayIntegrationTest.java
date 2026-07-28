@@ -3,6 +3,7 @@ package com.example.gateway.web;
 import com.example.gateway.auth.JwtService;
 import com.example.gateway.auth.TenantRateLimiter;
 import com.example.gateway.service.UpstreamService;
+import com.example.gateway.resilience.UpstreamHealth;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,8 @@ import reactor.core.publisher.Mono;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.MOCK;
 
 /**
@@ -39,11 +42,13 @@ class GatewayIntegrationTest {
     @Autowired WebTestClient client;
     @Autowired JwtService jwtService;
     @Autowired TenantRateLimiter rateLimiter;
+    @Autowired UpstreamHealth upstreamHealth;
     @MockitoBean UpstreamService upstreamService;
 
     @BeforeEach
     void reset() {
         rateLimiter.reset();
+        upstreamHealth.setPrimaryUp(true);
         when(upstreamService.proxy(anyString(), any(), anyString(), anyString()))
                 .thenReturn(Mono.just(Map.of(
                         "fallback", true,
@@ -60,7 +65,11 @@ class GatewayIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("question", "hi"))
                 .exchange()
-                .expectStatus().isUnauthorized();
+                .expectStatus().isUnauthorized()
+                .expectHeader().exists("X-Trace-Id")
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("AUTH_REQUIRED")
+                .jsonPath("$.trace_id").isNotEmpty();
     }
 
     @Test
@@ -107,8 +116,71 @@ class GatewayIntegrationTest {
 
     @Test
     void healthEndpointIsPublic() {
-        client.get().uri("/actuator/health")
+        client.get().uri("/actuator/health/liveness")
                 .exchange()
                 .expectStatus().isOk();
+    }
+
+    @Test
+    void readinessIsDownWithoutAnyHealthyUpstream() {
+        upstreamHealth.setPrimaryUp(false);
+        upstreamHealth.setSecondaryUp(false);
+        client.get().uri("/actuator/health/readiness")
+                .exchange()
+                .expectStatus().is5xxServerError()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo("DOWN");
+    }
+
+    @Test
+    void rootServesOperationsConsoleWithSecurityHeaders() {
+        client.get().uri("/")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+                .expectHeader().valueEquals("X-Frame-Options", "DENY")
+                .expectHeader().exists("Content-Security-Policy")
+                .expectHeader().valueEquals("Cache-Control", "no-store")
+                .expectBody(String.class)
+                .value(body -> assertTrue(body.contains("RAG Operations Console")));
+    }
+
+    @Test
+    void blankQuestionReturnsStableValidationError() {
+        client.post().uri("/api/query")
+                .header("Authorization", token("tenant-validation", "pro"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("question", "   "))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("INVALID_REQUEST")
+                .jsonPath("$.status").isEqualTo(400)
+                .jsonPath("$.trace_id").isNotEmpty();
+    }
+
+    @Test
+    void callerSuppliedTenantFieldIsRejected() {
+        client.post().uri("/api/query")
+                .header("Authorization", token("tenant-contract", "pro"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("question", "hello", "tenant_id", "attacker"))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.code").isEqualTo("MALFORMED_JSON");
+    }
+
+    @Test
+    void unsafeCallerTraceIdIsReplaced() {
+        client.post().uri("/api/query")
+                .header("Authorization", token("tenant-trace", "pro"))
+                .header("X-Trace-Id", "unsafe trace value")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(Map.of("question", "hello"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().value("X-Trace-Id",
+                        value -> assertNotEquals("unsafe trace value", value));
     }
 }

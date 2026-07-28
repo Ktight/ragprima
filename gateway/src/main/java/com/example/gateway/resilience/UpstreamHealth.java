@@ -24,7 +24,7 @@ public class UpstreamHealth {
     private final GatewayProperties props;
     private final WebClient webClient;
 
-    private final AtomicBoolean primaryUp = new AtomicBoolean(true);
+    private final AtomicBoolean primaryUp = new AtomicBoolean(false);
     private final AtomicBoolean secondaryUp = new AtomicBoolean(false);
 
     public UpstreamHealth(GatewayProperties props, WebClient upstreamWebClient) {

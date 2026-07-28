@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot "assert-disk-boundary.ps1") -RepositoryRoot $RepoRoot
 $CacheRoot = Join-Path $RepoRoot ".cache"
 $RuntimeRoot = Join-Path $RepoRoot ".runtime"
 $RunId = "{0}-{1}" -f (Get-Date -Format "yyyyMMddHHmmssfff"), $PID

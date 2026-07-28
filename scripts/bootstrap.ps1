@@ -5,6 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+& (Join-Path $PSScriptRoot "assert-disk-boundary.ps1") -RepositoryRoot $RepoRoot
 $CacheRoot = Join-Path $RepoRoot ".cache"
 $RuntimeRoot = Join-Path $RepoRoot ".runtime"
 $TempRoot = Join-Path $RuntimeRoot "tmp"

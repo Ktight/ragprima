@@ -78,6 +78,12 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/query -Headers $intern
 .\scripts\verify.ps1      # Python lint/test/eval + Java test
 ```
 
+磁盘边界可单独审计；它会拒绝位于 C 盘的仓库，并验证项目缓存、构建和临时写入根均在 D 盘：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\assert-disk-boundary.ps1
+```
+
 评测命令也可单独执行：
 
 ```powershell
@@ -303,3 +309,4 @@ java -jar target/rag-gateway-3.0.0.jar
 - 多节点生产化开发日志：[docs/开发日志-多节点生产化.md](docs/开发日志-多节点生产化.md)
 - 全栈生产级整改日志：[docs/开发日志-生产级全栈整改.md](docs/开发日志-生产级全栈整改.md)
 - 全栈生产级整改清单：[docs/todolist-生产级全栈整改.md](docs/todolist-生产级全栈整改.md)
+- C 盘零项目产物专项审计：[docs/开发日志-C盘零产物专项审计.md](docs/开发日志-C盘零产物专项审计.md)
